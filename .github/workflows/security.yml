@@ -151,8 +151,12 @@ jobs:
       # exist — so the build context must contain one. Generate it from .env.example with
       # fresh dev secrets before the image build; the COPY backend/ /app/ step bakes it in,
       # exactly as the committed .env did before ADR-0028.
+      # Placeholder secrets: this job builds the same image the publish job ships, and
+      # backend/.env is baked in (`.dockerignore` does not exclude it). Scanning an image that
+      # carries a freshly generated APP_SECRET would also mean building one — and the two jobs
+      # should differ in what they do with the image, not in what is inside it (ADR-0049).
       - name: Generate backend/.env from the template
-        run: ./bin/generate-env
+        run: ./bin/generate-env --placeholder
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 

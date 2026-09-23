@@ -6,7 +6,32 @@
 # Only needs openssl + perl — no PHP, no container. Run from the repo root or anywhere under
 # it. Production does NOT run this: it provisions the secrets as real environment variables
 # or Docker secrets (see docs/adr/0028-environment-via-env-example-never-committed-env.md).
+#
+# `--placeholder` writes obviously-fake values instead of random ones. It exists for image
+# BUILDS: `.dockerignore` excludes backend/.env.local but not backend/.env, and the Dockerfile
+# copies backend/ wholesale, so whatever this script wrote is baked into the image — and the
+# image is published to a registry (ADR-0049). A real `openssl rand` APP_SECRET inside a
+# published image looks exactly like a leaked credential to anyone who finds it, and telling
+# the difference afterwards costs a rotation nobody needed. In production none of these three
+# values is read: the `when@prod` config reads the mounted secret FILES instead (ADR-0050).
 set -euo pipefail
+
+placeholder=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --placeholder) placeholder=1 ;;
+    -h|--help)
+      sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $arg" >&2
+      echo "usage: bin/generate-env [--placeholder]" >&2
+      exit 2
+      ;;
+  esac
+done
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -29,18 +54,36 @@ cp backend/.env.example backend/.env
 # untouched, so a developer's existing keypair is never deleted when their .env already exists.
 rm -f backend/config/jwt/private.pem backend/config/jwt/public.pem
 
-# Fresh per-machine secrets. openssl rand is available on macOS and every Linux CI runner.
-#
+if [ "$placeholder" -eq 1 ]; then
+  # Fixed, obviously-fake, and still structurally valid — the container is compiled at build
+  # time (`cache:warmup --env=prod`), so a value that cannot be parsed fails the build. The
+  # base64 below decodes to 32 zero bytes, which is the shape SodiumSecretBox requires. Same
+  # spirit as the committed backend/.env.test, which ships exactly this TOTP key.
+  APP_SECRET='00000000000000000000000000000000'
+  JWT_PASSPHRASE='not-a-secret-build-time-placeholder'
+  TOTP_SECRET_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+else
+  # Fresh per-machine secrets. openssl rand is available on macOS and every Linux CI runner.
+  APP_SECRET="$(openssl rand -hex 16)"
+  JWT_PASSPHRASE="$(openssl rand -hex 32)"
+  # 32 raw bytes -> base64 is the 44-char form SodiumSecretBox expects (32 bytes once decoded).
+  TOTP_SECRET_KEY="$(openssl rand -base64 32)"
+fi
+
 # The secret is passed to perl through the ENVIRONMENT, never interpolated into the perl
 # source. base64 output of `openssl rand -base64` contains '/' and '+', and a '/' inside
 # `s/.../value/` would terminate the substitution early and abort perl with
 # "Unknown regexp modifier". Single-quoted perl reading $ENV{...} is immune to any character
 # the secret can contain.
-APP_SECRET="$(openssl rand -hex 16)" perl -pi -e 's/^APP_SECRET=.*/APP_SECRET=$ENV{APP_SECRET}/' backend/.env
-JWT_PASSPHRASE="$(openssl rand -hex 32)" perl -pi -e 's/^JWT_PASSPHRASE=.*/JWT_PASSPHRASE=$ENV{JWT_PASSPHRASE}/' backend/.env
-# 32 raw bytes -> base64 is the 44-char form SodiumSecretBox expects (32 bytes once decoded).
-TOTP_SECRET_KEY="$(openssl rand -base64 32)" perl -pi -e 's/^TOTP_SECRET_KEY=.*/TOTP_SECRET_KEY=$ENV{TOTP_SECRET_KEY}/' backend/.env
+APP_SECRET="$APP_SECRET" perl -pi -e 's/^APP_SECRET=.*/APP_SECRET=$ENV{APP_SECRET}/' backend/.env
+JWT_PASSPHRASE="$JWT_PASSPHRASE" perl -pi -e 's/^JWT_PASSPHRASE=.*/JWT_PASSPHRASE=$ENV{JWT_PASSPHRASE}/' backend/.env
+TOTP_SECRET_KEY="$TOTP_SECRET_KEY" perl -pi -e 's/^TOTP_SECRET_KEY=.*/TOTP_SECRET_KEY=$ENV{TOTP_SECRET_KEY}/' backend/.env
+
+if [ "$placeholder" -eq 1 ]; then
+  echo "Generated backend/.env with PLACEHOLDER secrets — for an image build, never for a running instance."
+  exit 0
+fi
 
 echo "Generated backend/.env from backend/.env.example with fresh secrets."
 echo "Removed any stale JWT keypair (it was encrypted with the previous passphrase)."
-echo "Run \`make up\` next: it regenerates a matching keypair and starts the dev stack."
+echo "Run \`bin/install dev\` next: it regenerates a matching keypair and brings the stack up."
