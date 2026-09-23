@@ -37,6 +37,7 @@ Generated inventories — use these to find existing code instead of writing a s
 `make help` lists everything. The ones you will actually use:
 
 ```
+./bin/install dev       everything below, in the right order, from a fresh checkout
 make up                 start the dev stack (API :8080, SPA :5173)
 make migrate fixtures   apply migrations, load the demo dataset
 make db-mark-disposable declare this database throwaway — fixtures, db-reset and e2e refuse

@@ -11,6 +11,12 @@
 /docker/secrets/*
 !/docker/secrets/.gitkeep
 
+# Written by bin/install: the compose interpolation file that pins APP_IMAGE, and the log of
+# previously deployed digests that makes a rollback a copy-paste. Both are per-instance facts,
+# and .env holds the image of a specific deployment — never the repository's business.
+/.env
+/.deploy-history
+
 # Playwright / e2e artifacts
 /e2e-results/
 /playwright-report/

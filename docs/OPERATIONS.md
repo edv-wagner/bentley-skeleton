@@ -43,15 +43,53 @@ Two roles, deliberately:
   **INSERT only** on `security_event` (ADR-0012), so an attacker with application-level code
   execution still cannot rewrite the audit trail.
 
-Grants live in the migration that creates each table. If you add a table the application must
-write to, grant it explicitly; if you add an audit-like table, grant INSERT only.
+Grants are applied by `bin/install prod`, not by migrations. That is a correction: this
+paragraph used to say they lived in the migration that creates each table, and exactly one
+migration grants anything — conditionally, on a setting nothing set, so it granted nothing at
+all (ADR-0050).
+
+`docker/postgres/app-grants.sql` runs after every migration: a blanket DML grant on every
+table, then the append-only exception on `security_event` and the read-only exception on
+`doctrine_migration_versions`, then assertions that both exceptions held. Add an audit-like
+table and add it to that exception list — the assertion is what tells you if you forget.
 
 ---
+
+## First install
+
+```bash
+git clone git@github.com:blackburn2601/bentley-skeleton.git && cd bentley-skeleton
+cp backend/.env.example backend/.env    # then set the production values, listed below
+./bin/install prod --init --version v1.2.3 --admin <your-username>
+```
+
+`--init` is what permits the script to mint secrets. Every later deploy runs without it, so a
+routine deploy cannot re-roll a key and log everyone out. It prints the administrator's
+temporary password once; there is no way to ask for it again.
+
+Beyond the template's defaults, `backend/.env` must set `APP_ENV=prod`,
+`SECURITY_HSTS_ENABLED=1`, a real `CORS_ALLOW_ORIGIN`, `TRUSTED_HOSTS`, `TRUSTED_PROXIES`,
+`DEFAULT_URI` and `METRICS_ALLOWED_CIDRS`. The installer names each one it still finds at a
+development default and refuses until they are fixed; `--yes` overrides it.
+
+`docker/secrets/` is then the directory to back up. Losing `jwt_private_key` signs everyone
+out; losing `totp_secret_key` makes every enrolled second factor and the stored recognition
+API key unreadable, with no way back (ADR-0029, ADR-0050).
 
 ## Deploy
 
 ```bash
-export APP_IMAGE=ghcr.io/OWNER/bentley-skeleton@sha256:<digest>
+./bin/install prod --version v1.2.3
+```
+
+It resolves the version tag to a digest through the registry, pins it, applies the database
+role and its privileges, runs migrations, verifies readiness and the append-only audit grant,
+and prints what it deployed. Idempotent — run it as often as you like.
+
+The underlying command is unchanged, and the installer writes `APP_IMAGE` into `./.env` so
+every later `docker compose … ps` or `logs` resolves to the same image:
+
+```bash
 docker compose -f compose.yaml -f compose.prod.yaml up -d
 ```
 
@@ -69,9 +107,11 @@ Doing it in one deploy takes an outage for the duration of the rollout.
 
 ## Roll back
 
+The previous digest is in `.deploy-history`, recorded at the only moment anybody knows it —
+the deploy that replaced it. `bin/install prod` prints the rollback line when it finishes:
+
 ```bash
-export APP_IMAGE=ghcr.io/OWNER/bentley-skeleton@sha256:<previous-digest>
-docker compose -f compose.yaml -f compose.prod.yaml up -d
+./bin/install prod --image ghcr.io/blackburn2601/bentley-skeleton@sha256:<previous-digest>
 ```
 
 This rolls back **code only**. Rolling a migration back is a separate, deliberate act

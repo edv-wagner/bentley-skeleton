@@ -29,7 +29,7 @@ endif
 # docs/ — and CI runs these the same way, on the runner rather than in the image.
 HOST_BACKEND := cd backend &&
 
-.PHONY: help up down restart sh logs ps migrate migrate-down fixtures db-reset env \
+.PHONY: help install up down restart sh logs ps migrate migrate-down fixtures db-reset env \
         db-assert-disposable db-mark-disposable \
         test test-db test-unit test-integration test-functional coverage \
         lint fix stan arch proof docs docs-check e2e front-lint front-test front-build front-budget \
@@ -45,6 +45,9 @@ help: ## Show this help
 
 env: ## Generate backend/.env from backend/.env.example with fresh secrets (idempotent)
 	@./bin/generate-env
+
+install: ## Full setup from a fresh checkout: `make install` (dev) or `bin/install prod --help`
+	./bin/install dev
 
 up: env ## Build if needed and start the dev stack
 	# --renew-anon-volumes matters after an image rebuild: /app/vendor is an anonymous

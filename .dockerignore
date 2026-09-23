@@ -25,3 +25,8 @@ PLAN.md
 *.md
 .idea/
 .DS_Store
+
+# Per-instance deployment state written by bin/install. It names the image being deployed,
+# which has no business inside that image.
+/.env
+/.deploy-history
