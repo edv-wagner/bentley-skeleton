@@ -218,6 +218,16 @@ services:
             # clients that genuinely cannot hold cookies.
             $allowBearerHeader: '%env(bool:AUTH_ALLOW_BEARER_HEADER)%'
 
+# The encryption key for secrets at rest (TOTP secrets, the recognition API key) comes from
+# a mounted Docker secret in production, for the reason in framework.yaml's when@prod block.
+# A trailing newline here would change the decoded key and make every stored secret
+# unreadable, which is why `trim:` is mandatory and not a nicety (ADR-0050).
+when@prod:
+    services:
+        App\Shared\Infrastructure\Security\SodiumSecretBox:
+            arguments:
+                $keyBase64: '%env(trim:file:TOTP_SECRET_KEY_FILE)%'
+
 when@dev: &dev_services
     services:
         _defaults:
@@ -271,6 +281,9 @@ when@test:
         App\Shared\Infrastructure\SystemClock: { public: true }
         App\Acl\Application\Service\EnsureBaselineRolesService: { public: true }
         App\Acl\Application\Service\SyncPermissionsService: { public: true }
+        # Reached from a console command only, so nothing injects it and Symfony would
+        # otherwise remove it from the test container before the test can fetch it.
+        App\Account\Application\Service\BootstrapAdministratorService: { public: true }
         App\Shared\Application\AclVersionProvider: '@App\Account\Infrastructure\UserAclVersionProvider'
         App\Account\Infrastructure\UserAclVersionProvider: { public: true }
         Symfony\Component\PasswordHasher\Hasher\PasswordHasherFactoryInterface: '@security.password_hasher_factory'

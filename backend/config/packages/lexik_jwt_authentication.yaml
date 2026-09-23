@@ -2,3 +2,11 @@ lexik_jwt_authentication:
     secret_key: '%env(resolve:JWT_SECRET_KEY)%'
     public_key: '%env(resolve:JWT_PUBLIC_KEY)%'
     pass_phrase: '%env(JWT_PASSPHRASE)%'
+
+# Production mounts the passphrase as a Docker secret; the two key paths already point at
+# /run/secrets in compose.prod.yaml, because Lexik takes a filesystem path and the image's
+# /app is read-only (ADR-0050). `trim:` guards against the trailing newline that would make
+# every login fail with `bad decrypt` — the failure ADR-0029 documents.
+when@prod:
+    lexik_jwt_authentication:
+        pass_phrase: '%env(trim:file:JWT_PASSPHRASE_FILE)%'

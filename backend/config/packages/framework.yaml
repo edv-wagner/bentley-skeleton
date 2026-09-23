@@ -8,6 +8,17 @@ framework:
     #esi: true
     #fragments: true
 
+# Production reads the secret from the mounted Docker secret rather than the environment.
+# An environment variable is visible in `docker inspect` and in /proc/<pid>/environ of every
+# child process, which is the exposure docs/SECURITY.md A05 chose Docker secrets to avoid
+# (ADR-0050).
+#
+# `trim:` is not cosmetic: `file:` returns the file verbatim, so a trailing newline — which
+# every editor adds — would silently become part of the secret.
+when@prod:
+    framework:
+        secret: '%env(trim:file:APP_SECRET_FILE)%'
+
 when@test:
     framework:
         test: true

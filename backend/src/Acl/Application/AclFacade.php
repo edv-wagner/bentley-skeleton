@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Acl\Application;
 
 use App\Acl\Application\Service\AssignDefaultRoleService;
+use App\Acl\Application\Service\AssignRoleService;
 use App\Acl\Domain\AclEntryRepository;
 use App\Acl\Domain\PermissionCatalog;
-use App\Acl\Domain\PermissionDecision;
 use App\Acl\Domain\Role;
 use App\Acl\Domain\SubjectRepository;
 use App\Acl\Domain\SubjectSet;
@@ -36,6 +36,7 @@ final readonly class AclFacade
         private SubjectRepository $subjects,
         private AclEntryRepository $entries,
         private AssignDefaultRoleService $assignDefaultRole,
+        private AssignRoleService $assignRole,
         private AclQueryFilter $queryFilter,
     ) {
     }
@@ -54,21 +55,24 @@ final readonly class AclFacade
     }
 
     /**
+     * Make this user an administrator.
+     *
+     * The second write on this facade, for exactly one caller: bootstrapping the first
+     * administrator, where no administrator exists yet to do it through the admin API. Named
+     * for the intent rather than taking a role name, so that no other context can use the
+     * facade to grant itself an arbitrary role.
+     */
+    public function makeAdministrator(Uuid $userId, Uuid $grantedBy): void
+    {
+        ($this->assignRole)($userId, Role::SUPER_ADMIN, $grantedBy);
+    }
+
+    /**
      * @param object|class-string|null $resource see PermissionResolver::isGranted()
      */
     public function isGranted(Uuid $userId, string $permission, object|string|null $resource = null): bool
     {
         return $this->resolver->isGranted($userId, $permission, $resource);
-    }
-
-    /**
-     * Why a decision came out the way it did — for the admin explain endpoint.
-     *
-     * @param object|class-string|null $resource see PermissionResolver::isGranted()
-     */
-    public function explain(Uuid $userId, string $permission, object|string|null $resource = null): PermissionDecision
-    {
-        return $this->resolver->explain($userId, $permission, $resource);
     }
 
     /**
@@ -154,23 +158,6 @@ final readonly class AclFacade
     public function groupNamesOf(Uuid $userId): array
     {
         return array_map(static fn (UserGroup $g): string => $g->name(), $this->subjects->groupsOf($userId));
-    }
-
-    /**
-     * @return list<Role> Acl entities — callable only from inside this context (INV-02).
-     *                    Other contexts want directRoleNamesOf().
-     */
-    public function rolesOf(Uuid $userId): array
-    {
-        return $this->subjects->rolesOf($userId);
-    }
-
-    /**
-     * @return list<UserGroup> Acl entities — see rolesOf(). Other contexts want groupNamesOf().
-     */
-    public function groupsOf(Uuid $userId): array
-    {
-        return $this->subjects->groupsOf($userId);
     }
 
     /**

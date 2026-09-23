@@ -15,12 +15,41 @@ services:
       APP_ENV: prod
       APP_DEBUG: 0
       XDEBUG_MODE: off
+      # No password in the URL, deliberately. libpq — which pdo_pgsql is built on — reads
+      # PGPASSFILE, so the credential reaches the driver from a mounted secret and never
+      # appears in `docker inspect`, in the process environment, or in a stack trace that
+      # prints the DSN (ADR-0050). The file holds a .pgpass line, wildcarded on host, port
+      # and database so that renaming any of them cannot silently break authentication.
       DATABASE_URL: postgresql://${DB_USER:-bentley_app}@db:5432/${DB_NAME:-bentley}?serverVersion=18&charset=utf8
+      PGPASSFILE: /run/secrets/db_pgpass
       REDIS_URL: redis://redis:6379
+      # The remaining three secrets are read by `%env(trim:file:...)%` in the when@prod config
+      # blocks. Before this, the secrets below were mounted and never read by anything.
+      APP_SECRET_FILE: /run/secrets/app_secret
+      JWT_PASSPHRASE_FILE: /run/secrets/jwt_passphrase
+      TOTP_SECRET_KEY_FILE: /run/secrets/totp_secret_key
+      # Lexik takes a filesystem path. /run/secrets is a tmpfs Docker populates before the
+      # process starts, so the read-only rootfs is irrelevant — and the private key stays out
+      # of the image, which a published image in a registry makes non-negotiable.
+      JWT_SECRET_KEY: /run/secrets/jwt_private_key
+      JWT_PUBLIC_KEY: /run/secrets/jwt_public_key
     secrets:
-      - db_password
+      - db_pgpass
       - jwt_passphrase
+      - jwt_private_key
+      - jwt_public_key
       - app_secret
+      - totp_secret_key
+    # Readiness, not the liveness probe inherited from compose.yaml. Dev has to use liveness
+    # because `up --wait` would otherwise deadlock on a database with no schema yet; here the
+    # `migrate` service is a completed-successfully gate ahead of this one, so by the time the
+    # first probe runs the migrations are applied and readiness is the honest question.
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:80/health/ready') === false ? 1 : 0);"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
     volumes: !reset []
     ports: !reset []
     # Terminate TLS at an ingress in front of this and publish only that.
@@ -67,8 +96,23 @@ services:
     environment:
       APP_ENV: prod
       DATABASE_URL: postgresql://${DB_OWNER:-bentley_owner}@db:5432/${DB_NAME:-bentley}?serverVersion=18&charset=utf8
+      PGPASSFILE: /run/secrets/db_owner_pgpass
+      # This container boots the whole prod kernel to run one command, and the when@prod config
+      # resolves these three while it does. A missing file here fails the migration rather than
+      # the request that would otherwise discover it later.
+      APP_SECRET_FILE: /run/secrets/app_secret
+      JWT_PASSPHRASE_FILE: /run/secrets/jwt_passphrase
+      TOTP_SECRET_KEY_FILE: /run/secrets/totp_secret_key
+      JWT_SECRET_KEY: /run/secrets/jwt_private_key
+      JWT_PUBLIC_KEY: /run/secrets/jwt_public_key
     secrets:
       - db_owner_password
+      - db_owner_pgpass
+      - app_secret
+      - jwt_passphrase
+      - jwt_private_key
+      - jwt_public_key
+      - totp_secret_key
     restart: "no"
     read_only: true
     tmpfs:
@@ -86,10 +130,19 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-bentley}
       POSTGRES_USER: ${DB_OWNER:-bentley_owner}
+      # Explicitly removed, not just left behind: compose MERGES environment maps, so the dev
+      # file's POSTGRES_PASSWORD would survive alongside the _FILE form below — and the
+      # Postgres entrypoint refuses to start when both are set, with
+      # "both POSTGRES_PASSWORD and POSTGRES_PASSWORD_FILE are set (but are exclusive)".
+      POSTGRES_PASSWORD: !reset null
       POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password
       POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=und-x-icu"
     secrets:
       - db_owner_password
+      # The application role's password in raw form, so docker/postgres/app-role.sql can read
+      # it inside the container. Passing it as a psql argument or an env var would put a
+      # credential in the host's process list; a mounted file never leaves the container.
+      - db_password
     ports: !reset []
     volumes:
       # Postgres 18+ expects the mount at /var/lib/postgresql, NOT at .../data:
@@ -111,6 +164,13 @@ services:
   redis:
     image: redis:8-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    # As the redis user, not as root. With cap_drop: [ALL] the container loses DAC_OVERRIDE,
+    # and root without that capability is bound by file permissions like anyone else — so the
+    # default root process could not write to /data, which the image owns as redis:redis. The
+    # server then died on "Can't open or create append-only dir appendonlydir: Permission
+    # denied", restarting forever. Running as the owner needs no capability at all, which is
+    # the better answer than handing DAC_OVERRIDE back.
+    user: redis
     ports: !reset []
     volumes:
       - redis_data:/data
@@ -133,9 +193,13 @@ services:
        --file=/backups/bentley-$$(date +%Y%m%dT%H%M%SZ).dump
        "postgresql://${DB_OWNER:-bentley_owner}@db:5432/${DB_NAME:-bentley}"'
     environment:
-      PGPASSFILE: /run/secrets/db_owner_password
+      # PGPASSFILE expects `host:port:db:user:password`, and db_owner_password is the raw
+      # password Postgres itself needs via POSTGRES_PASSWORD_FILE. Pointing PGPASSFILE at it
+      # meant libpq silently ignored the file and the dump failed on authentication. The
+      # .pgpass-shaped sibling is what belongs here (ADR-0050).
+      PGPASSFILE: /run/secrets/db_owner_pgpass
     secrets:
-      - db_owner_password
+      - db_owner_pgpass
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups
     depends_on:
@@ -146,15 +210,32 @@ services:
   node:
     profiles: ["never"]
 
+# All file-backed and all written by `bin/install prod --init`, which never overwrites one
+# that exists. Two of them are .pgpass lines rather than bare passwords — see the comments at
+# their point of use. docker/secrets/ is gitignored except .gitkeep, and it is the directory
+# to back up: losing jwt_private_key logs everyone out, losing totp_secret_key makes every
+# stored TOTP factor and the recognition API key unreadable (ADR-0029).
 secrets:
+  # Two forms of the same credential, each in the format its consumer actually parses:
+  # raw for `CREATE ROLE ... PASSWORD`, and a wildcarded .pgpass line for libpq.
   db_password:
     file: ./docker/secrets/db_password
+  db_pgpass:
+    file: ./docker/secrets/db_pgpass
   db_owner_password:
     file: ./docker/secrets/db_owner_password
+  db_owner_pgpass:
+    file: ./docker/secrets/db_owner_pgpass
   jwt_passphrase:
     file: ./docker/secrets/jwt_passphrase
+  jwt_private_key:
+    file: ./docker/secrets/jwt_private_key
+  jwt_public_key:
+    file: ./docker/secrets/jwt_public_key
   app_secret:
     file: ./docker/secrets/app_secret
+  totp_secret_key:
+    file: ./docker/secrets/totp_secret_key
 
 volumes:
   db_data:
