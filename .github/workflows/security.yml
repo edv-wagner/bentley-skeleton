@@ -182,8 +182,8 @@ jobs:
           tags: bentley-skeleton:ci
           build-args: |
             SECURITY_REFRESH=${{ steps.refresh.outputs.date }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=security
+          cache-to: type=gha,mode=max,scope=security,ignore-error=true
 
       # Scanning the IMAGE, not just the source: most of what ships is the base image and its
       # system packages, and none of that appears in a filesystem scan of the repository.

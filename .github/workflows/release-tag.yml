@@ -176,8 +176,15 @@ jobs:
             ghcr.io/${{ github.repository }}:latest
           build-args: |
             SECURITY_REFRESH=${{ steps.refresh.outputs.date }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Its own scope, because three workflows now build this image and the default scope
+          # is shared — two of them writing at once is what produced "failed to reserve cache".
+          #
+          # ignore-error, because a cache is an optimisation and a publish is not. The first
+          # run of this job failed while EXPORTING the cache, after building successfully, and
+          # took the push down with it: the tag existed and the image did not, which is exactly
+          # the state ADR-0049 set out to make impossible.
+          cache-from: type=gha,scope=publish
+          cache-to: type=gha,mode=max,scope=publish,ignore-error=true
 
       # The line an operator copies. Without it, finding the digest means knowing that
       # `docker buildx imagetools inspect` exists.

@@ -65,6 +65,22 @@ the digest.
   hosts run the same bytes. It also contradicts `compose.prod.yaml`, which resets `build` to
   null precisely so that what runs is what was built and scanned.
 
+## What the first run taught
+
+The first publish failed while **exporting** the build cache — "failed to reserve cache" — and
+took the push down with it. The result was the one state this ADR exists to prevent: `v0.1.6`
+tagged, no image behind it. Two causes, both addressed:
+
+- Three workflows now build this image (scan, rehearsal, publish) and all wrote to the default
+  GitHub Actions cache scope, so two of them writing at once contend for the same entry. Each
+  has its own scope now.
+- A cache is an optimisation; a publish is not. `ignore-error=true` on the cache export means a
+  busy or full cache backend costs a slower build instead of a missing image.
+
+`v0.1.6` stays tagged without an image. Retagging it would mean building the same commit later
+and calling the result the same version, which is the kind of quiet lie digest pinning exists
+to prevent — the next merge produces the next version, and the gap is visible.
+
 ## Reversal cost
 
 Cheap. Delete the `publish` job. Images already pushed stay valid and deployable; `bin/install
