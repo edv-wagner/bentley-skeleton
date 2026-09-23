@@ -16,6 +16,18 @@ doctrine:
         mapping_types:
             citext: citext
 
+        # `disposable_database` is created by a migration and has no entity, on purpose
+        # (ADR-0045). Two reasons it must stay unmapped, and this filter is what lets it:
+        #
+        #  - The fixtures purger truncates every MAPPED table. A mapped marker would be
+        #    erased by the first `make fixtures`, and the second one would then refuse —
+        #    the permission would delete itself the moment it was used.
+        #  - `doctrine:schema:validate` compares the mapping against the database and CI
+        #    runs it without `--skip-sync`, so an unfiltered unmanaged table fails the build.
+        #
+        # The pattern excludes that one table and nothing else.
+        schema_filter: '~^(?!disposable_database$)~'
+
     orm:
         validate_xml_mapping: true
         naming_strategy: doctrine.orm.naming_strategy.underscore
