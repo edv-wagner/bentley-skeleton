@@ -40,6 +40,13 @@ Two more, found by running the thing for the first time rather than by reading i
   `redis:redis`. It died on "Can't open or create append-only dir appendonlydir: Permission
   denied", also on a restart loop.
 
+A third only appears in an image build: `cache:warmup --env=prod` RESOLVES every environment
+variable the production configuration names, so a `%env(file:…)%` needs a real file to exist at
+build time — and `/dev/null` does not count, because the processor requires a regular file. The
+image therefore ships empty stand-ins at the paths compose mounts the secrets on, and the mount
+replaces them at runtime. That the runtime value really wins is not assumed: the rehearsal signs
+in, which cannot work unless the mounted password reached the driver.
+
 Both had been in the file since it was written. Neither could have been found by reading it,
 and both are one command away from being obvious — which is the argument for the rehearsal in
 ADR-0048 rather than for more careful reading.
@@ -53,7 +60,7 @@ Production reads every secret from the file Docker mounts.
 | `APP_SECRET` | `%env(trim:file:APP_SECRET_FILE)%` in a `when@prod` block |
 | `JWT_PASSPHRASE` | same, in `lexik_jwt_authentication.yaml` |
 | `TOTP_SECRET_KEY` | same, bound to `SodiumSecretBox` |
-| database password | `PGPASSFILE`, which libpq reads — so it never enters `DATABASE_URL` |
+| database password | `%env(trim:file:DB_PASSWORD_FILE)%` on discrete DBAL parameters |
 | JWT keypair | two more Docker secrets; `JWT_SECRET_KEY` points at `/run/secrets/jwt_private_key` |
 
 `bin/install prod --init` generates what is missing and never overwrites what exists. The
@@ -112,11 +119,18 @@ stored secret becomes unreadable. The installer writes with `printf '%s'`, so bo
   and rotation would mean a rebuild.
 - **Putting the database password into `DATABASE_URL`.** It would appear in `docker inspect`,
   in the container's environment, and in any stack trace that prints the DSN.
-- **Discrete Doctrine parameters in `when@prod` with `password: '%env(trim:file:…)%'`.** Also
-  workable, and it was the first draft. `PGPASSFILE` was chosen because it needs no change to
-  `doctrine.yaml` at all — the dev and prod database configuration stay one code path — and
-  because `pg-backup` already wanted that format. Verified by connecting through PDO with the
-  password removed from the DSN, and by confirming that a wrong password is still rejected.
+- **`PGPASSFILE`, which libpq reads.** This was the first implementation, and it was verified
+  through PDO on a developer machine before CI rejected it. Docker mounts file-backed secrets
+  world-readable — 0644 on Linux, and the `mode:` field of the long syntax is ignored outside
+  swarm, which a throwaway compose file confirmed — and **libpq refuses a password file with
+  group or world access**. It says so only through "no password supplied", which reads like a
+  missing password rather than a rejected file. It passed locally because Docker Desktop
+  passes the host's 0600 through a bind mount; the CI rehearsal, running on Linux, is what
+  caught it. Discrete parameters have no permission semantics to get wrong.
+- **Keeping `url:` in production and adding `password:` beside it.** doctrine-bundle refuses
+  outright: "Setting the doctrine.dbal.password option while the url one is defined is not
+  allowed." So the production connection is configured from discrete parameters, and
+  `DATABASE_URL` moves into the `when@dev` and `when@test` blocks.
 - **Creating the role in `docker/postgres/init/`.** Those files run only on a virgin data
   directory, so an existing installation would never get the role, the setting or the grants.
 

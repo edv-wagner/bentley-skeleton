@@ -191,6 +191,17 @@ ENV APP_ENV=prod \
 # runs with a read-only root filesystem — nothing can be generated on first request.
 COPY --from=vendor /usr/bin/composer /usr/local/bin/composer
 
+# Empty stand-ins for the runtime secrets, at the paths compose mounts them on.
+#
+# `cache:warmup --env=prod` below RESOLVES every env var the prod configuration names, and
+# `%env(file:...)%` insists on a regular file that exists — /dev/null is a character device
+# and is rejected. Docker mounts the real secrets over this directory at runtime, so these
+# files are never read by a running container; they exist so the image can be built at all.
+RUN mkdir -p /run/secrets \
+    && for s in app_secret jwt_passphrase totp_secret_key db_password db_owner_password; do \
+         : > "/run/secrets/$s"; \
+       done
+
 RUN composer dump-autoload --classmap-authoritative --no-dev \
     && php bin/console cache:warmup --env=prod --no-debug \
     && rm -f /usr/local/bin/composer \
