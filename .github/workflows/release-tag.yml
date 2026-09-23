@@ -1,0 +1,116 @@
+name: release tag
+
+# Fires when a pull request is MERGED into main, not on every push to main: the label that
+# decides the size of the version bump lives on the pull request, and by the time a push
+# event arrives that context is gone.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Never cancel a tagging run, and never let two of them overlap: both would read the same
+# "latest tag" and compute the same next version, and the second would fail on a tag that
+# already exists. Serialising them means the second reads what the first wrote.
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: tag the merge commit
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    permissions:
+      # The only elevated permission in this repository's workflows. It is what lets the job
+      # push a tag; nothing here writes to a branch.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit itself, not the branch head: main may already have moved on, and
+          # the tag has to name the state this pull request actually produced.
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          # Tags are not fetched at depth 1, and the whole job is "what was the last tag?".
+          fetch-depth: 0
+
+      - name: Work out the next version
+        id: version
+        env:
+          # Through the environment, never interpolated into the script: a pull request title
+          # or label is attacker-controlled text, and `${{ }}` inside a run block pastes it
+          # into the shell before bash ever sees it.
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: |
+          set -euo pipefail
+
+          # The highest label wins if several are set, so that a "release:major" cannot be
+          # quietly downgraded by a "release:patch" someone added later.
+          bump=patch
+          case " $LABELS " in
+            *" release:major "*) bump=major ;;
+            *" release:minor "*) bump=minor ;;
+          esac
+
+          # Sorted by version, not by date: a tag created out of order must not be able to
+          # make the next release go backwards.
+          #
+          # The grep is not redundant next to the glob. `v1.0.0-rc1` matches the glob, and the
+          # arithmetic below would then try to add 1 to "0-rc1". Only bare vMAJOR.MINOR.PATCH
+          # tags take part in this; anything else a human tags by hand is ignored here.
+          latest=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+
+          if [ -z "$latest" ]; then
+            # No tags yet. Base zero, then apply the bump, so the very first release is
+            # v0.0.1, v0.1.0 or v1.0.0 depending on how the pull request was labelled —
+            # rather than the workflow inventing a starting number of its own.
+            latest=v0.0.0
+          fi
+
+          version=${latest#v}
+          major=${version%%.*}
+          rest=${version#*.}
+          minor=${rest%%.*}
+          patch=${rest#*.}
+
+          case "$bump" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+
+          next="v${major}.${minor}.${patch}"
+
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+          echo "previous=$latest" >> "$GITHUB_OUTPUT"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+
+          echo "### $next" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Previous: \`$latest\` · bump: \`$bump\` · labels: \`${LABELS:-none}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create the tag
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          BUMP: ${{ steps.version.outputs.bump }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+
+          if git rev-parse -q --verify "refs/tags/$NEXT" >/dev/null; then
+            echo "::error::$NEXT already exists. Refusing to move an existing tag."
+            exit 1
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # Annotated, so the tag carries who made it, when, and what it was for. A
+          # lightweight tag records none of that, and the reason a version exists is exactly
+          # what somebody reads a tag for a year later.
+          git tag -a "$NEXT" -m "$NEXT (#$PR_NUMBER)" -m "$PR_TITLE" -m "Previous: $PREVIOUS, bump: $BUMP"
+          git push origin "$NEXT"

@@ -134,6 +134,39 @@ only when built with `WITH_OTEL=1`, and is inert unless `OTEL_PHP_AUTOLOAD_ENABL
 
 ---
 
+## Versions and releases
+
+Every pull request merged into `main` gets a version tag, created by
+`.github/workflows/release-tag.yml`. Nothing is tagged by hand, and nothing merged goes
+untagged — an untagged commit on `main` is the state a rollback cannot name.
+
+The size of the bump comes from a label on the pull request:
+
+| Label | Effect | Use when |
+|---|---|---|
+| `release:major` | `v1.2.3` → `v2.0.0` | An operator has to do something for the deploy to work: a config change, a manual step, a break in the API |
+| `release:minor` | `v1.2.3` → `v1.3.0` | New behaviour that needs nothing from anyone |
+| `release:patch`, or no label | `v1.2.3` → `v1.2.4` | Fixes, dependencies, documentation |
+
+Unlabelled means patch, deliberately: the common case needs no ceremony, and the two cases
+that do are the ones somebody should have to think about. If several labels are set, the
+largest wins — a `release:major` cannot be quietly downgraded by a later `release:patch`.
+
+The first tag starts from `v0.0.0`, so the first merged pull request produces `v0.0.1`,
+`v0.1.0` or `v1.0.0` depending on how it is labelled.
+
+Tags are annotated and point at the pull request's merge commit, not at the branch head:
+`main` may have moved on by the time the job runs, and the tag has to name the state that
+pull request actually produced. Tags that are not bare `vMAJOR.MINOR.PATCH` — a `-rc1`, a
+`nightly-*` — are ignored when working out the next version, so tagging something by hand
+does not disturb the sequence.
+
+The job runs one at a time (`concurrency: release-tag`). Two pull requests merged seconds
+apart would otherwise read the same latest tag and compute the same next version.
+
+**If tag protection is enabled** (see below), the rule must allow `github-actions[bot]` to
+create tags, or the job fails at the push with a 403.
+
 ## Branch protection
 
 Configure on the default branch — this cannot be committed to the repository, so it is
