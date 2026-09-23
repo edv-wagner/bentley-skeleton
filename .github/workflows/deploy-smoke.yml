@@ -155,10 +155,18 @@ jobs:
           after="$(sha256sum docker/secrets/* | sha256sum)"
           [ "$before" = "$after" ] || { echo "::error::a re-run rewrote the secrets"; exit 1; }
 
+      # Both steps set APP_IMAGE themselves: compose refuses to read its own files without it,
+      # and if the install failed BEFORE pinning an image there is no ./.env to supply one. A
+      # diagnostic step that dies for want of a variable hides the failure it was there to
+      # explain.
       - name: Logs on failure
         if: failure()
-        run: docker compose -f compose.yaml -f compose.prod.yaml logs --no-color --tail=200
+        env:
+          APP_IMAGE: placeholder@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        run: docker compose -f compose.yaml -f compose.prod.yaml logs --no-color --tail=200 || true
 
       - name: Tear down
         if: always()
-        run: docker compose -f compose.yaml -f compose.prod.yaml down --volumes --remove-orphans
+        env:
+          APP_IMAGE: placeholder@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        run: docker compose -f compose.yaml -f compose.prod.yaml down --volumes --remove-orphans || true

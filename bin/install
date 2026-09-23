@@ -387,10 +387,17 @@ prod_resolve_image() {
                "Use --version, which resolves a release tag to its digest." ;;
     esac
 
-    # Fail here rather than three phases later inside compose.
-    docker manifest inspect "$APP_IMAGE" >/dev/null 2>&1 \
-        || docker image inspect "$APP_IMAGE" >/dev/null 2>&1 \
-        || die "Cannot reach $APP_IMAGE." "If the registry is private: docker login ghcr.io"
+    # Fail here rather than three phases later inside compose. A pull rather than
+    # `docker manifest inspect`: that command speaks TLS and refuses a plain-HTTP registry
+    # unless told otherwise, which makes it fail against the local registry the CI rehearsal
+    # uses while the daemon itself is perfectly happy to pull from localhost. The pull is not
+    # wasted work either — compose would do it a moment later anyway.
+    if ! docker image inspect "$APP_IMAGE" >/dev/null 2>&1; then
+        docker pull --quiet "$APP_IMAGE" >/dev/null 2>&1 \
+            || die "Cannot pull $APP_IMAGE." \
+                   "If the registry is private: docker login ghcr.io" \
+                   "If the tag was never published: the publish job runs when a version tag is created (ADR-0049)."
+    fi
 
     # ./.env is what compose reads for ${...} interpolation, so every later `docker compose ps`
     # or `logs` the operator types resolves to the same image without them exporting anything.
