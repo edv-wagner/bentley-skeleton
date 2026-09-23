@@ -63,7 +63,13 @@ test.describe('sign in', () => {
   test('wrong credentials show the error without revealing whether the account exists', async ({ page }) => {
     await page.goto(`${SPA}/sign-in`)
 
-    await page.getByLabel('Benutzername').fill('admin')
+    // `viewer`, not `admin`, and the account matters less than the budget: the login limiter
+    // allows five attempts per quarter hour per IP and account, every browser sign-in in the
+    // suite shares one IP through the Vite proxy, and `admin` is the account most of them
+    // use. This test runs last alphabetically, so it was the one that collected the 429 that
+    // somebody else's sign-in had earned. The assertion is unchanged — a real account with
+    // the wrong password, which is the case that must look identical to an unknown one.
+    await page.getByLabel('Benutzername').fill('viewer')
     await page.getByLabel('Passwort').fill('definitely-not-the-password')
     await page.getByRole('button', { name: 'Anmelden' }).click()
 
