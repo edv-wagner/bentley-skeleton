@@ -91,14 +91,23 @@ jobs:
           echo "$body"
           grep -q '"status":"ready"' <<<"$body" || { echo "::error::readiness did not report ready"; exit 1; }
 
+      # ignore_errors, because an unmarked database answers 404 BY DESIGN — that is the whole
+      # point of the endpoint (a caller reading only the status code must also refuse). Without
+      # it file_get_contents returns false on a 404 and the body is empty, which fails this
+      # assertion for the opposite of the reason it is here to catch.
       - name: The database is NOT marked disposable
         run: |
           set -euo pipefail
-          body="$(docker compose -f compose.yaml -f compose.prod.yaml exec -T app \
-                  php -r 'echo (string) @file_get_contents("http://127.0.0.1:80/health/disposable");')"
+          body="$(docker compose -f compose.yaml -f compose.prod.yaml exec -T app php -r '
+            $ctx = stream_context_create(["http" => ["ignore_errors" => true]]);
+            echo (string) @file_get_contents("http://127.0.0.1:80/health/disposable", false, $ctx);
+            echo " status=", $http_response_header[0] ?? "none";
+          ')"
           echo "$body"
           grep -q '"disposable":false' <<<"$body" \
-            || { echo "::error::a production deployment reports itself disposable (ADR-0045)"; exit 1; }
+            || { echo "::error::a production deployment does not report disposable:false (ADR-0045)"; exit 1; }
+          grep -q '404' <<<"$body" \
+            || { echo "::error::an unmarked database must answer 404, so a status-code-only caller refuses too"; exit 1; }
 
       - name: The audit log is append-only for the application role
         run: |
