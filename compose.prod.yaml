@@ -15,13 +15,16 @@ services:
       APP_ENV: prod
       APP_DEBUG: 0
       XDEBUG_MODE: off
-      # No password in the URL, deliberately. libpq — which pdo_pgsql is built on — reads
-      # PGPASSFILE, so the credential reaches the driver from a mounted secret and never
-      # appears in `docker inspect`, in the process environment, or in a stack trace that
-      # prints the DSN (ADR-0050). The file holds a .pgpass line, wildcarded on host, port
-      # and database so that renaming any of them cannot silently break authentication.
-      DATABASE_URL: postgresql://${DB_USER:-bentley_app}@db:5432/${DB_NAME:-bentley}?serverVersion=18&charset=utf8
-      PGPASSFILE: /run/secrets/db_pgpass
+      # Discrete connection parameters instead of DATABASE_URL, so the password can come from
+      # the mounted secret: doctrine-bundle refuses an explicit password while a url is set,
+      # and the credential must not sit in a DSN that `docker inspect` prints (ADR-0050).
+      # The dev file's DATABASE_URL is reset so nothing can fall back to it.
+      DATABASE_URL: !reset null
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-bentley}
+      DB_USER: ${DB_USER:-bentley_app}
+      DB_PASSWORD_FILE: /run/secrets/db_password
       REDIS_URL: redis://redis:6379
       # The remaining three secrets are read by `%env(trim:file:...)%` in the when@prod config
       # blocks. Before this, the secrets below were mounted and never read by anything.
@@ -34,7 +37,7 @@ services:
       JWT_SECRET_KEY: /run/secrets/jwt_private_key
       JWT_PUBLIC_KEY: /run/secrets/jwt_public_key
     secrets:
-      - db_pgpass
+      - db_password
       - jwt_passphrase
       - jwt_private_key
       - jwt_public_key
@@ -95,8 +98,14 @@ services:
     command: ["php", "bin/console", "doctrine:migrations:migrate", "--no-interaction", "--allow-no-migration"]
     environment:
       APP_ENV: prod
-      DATABASE_URL: postgresql://${DB_OWNER:-bentley_owner}@db:5432/${DB_NAME:-bentley}?serverVersion=18&charset=utf8
-      PGPASSFILE: /run/secrets/db_owner_pgpass
+      DATABASE_URL: !reset null
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-bentley}
+      # The OWNER, not the application role: migrations alter the schema, which the
+      # application deliberately cannot do (ADR-0012).
+      DB_USER: ${DB_OWNER:-bentley_owner}
+      DB_PASSWORD_FILE: /run/secrets/db_owner_password
       # This container boots the whole prod kernel to run one command, and the when@prod config
       # resolves these three while it does. A missing file here fails the migration rather than
       # the request that would otherwise discover it later.
@@ -107,7 +116,6 @@ services:
       JWT_PUBLIC_KEY: /run/secrets/jwt_public_key
     secrets:
       - db_owner_password
-      - db_owner_pgpass
       - app_secret
       - jwt_passphrase
       - jwt_private_key
@@ -189,17 +197,18 @@ services:
     image: postgres:18-alpine
     entrypoint: ["/bin/sh", "-c"]
     command: >
-      'pg_dump --format=custom --compress=9
+      'PGPASSWORD="$$(cat /run/secrets/db_owner_password)"
+       pg_dump --format=custom --compress=9
        --file=/backups/bentley-$$(date +%Y%m%dT%H%M%SZ).dump
        "postgresql://${DB_OWNER:-bentley_owner}@db:5432/${DB_NAME:-bentley}"'
     environment:
-      # PGPASSFILE expects `host:port:db:user:password`, and db_owner_password is the raw
-      # password Postgres itself needs via POSTGRES_PASSWORD_FILE. Pointing PGPASSFILE at it
-      # meant libpq silently ignored the file and the dump failed on authentication. The
-      # .pgpass-shaped sibling is what belongs here (ADR-0050).
-      PGPASSFILE: /run/secrets/db_owner_pgpass
+      # Nothing here: the password is read inside the container, below. PGPASSFILE would be
+      # the obvious choice and does not work — Docker mounts secrets world-readable (0644 on
+      # Linux, and `mode:` is ignored for file secrets outside swarm), while libpq REFUSES a
+      # password file with group or world access. It says so only as "no password supplied".
+      PGDATABASE: ${DB_NAME:-bentley}
     secrets:
-      - db_owner_pgpass
+      - db_owner_password
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups
     depends_on:
@@ -211,21 +220,15 @@ services:
     profiles: ["never"]
 
 # All file-backed and all written by `bin/install prod --init`, which never overwrites one
-# that exists. Two of them are .pgpass lines rather than bare passwords — see the comments at
-# their point of use. docker/secrets/ is gitignored except .gitkeep, and it is the directory
+# that exists. Every one holds a bare value, read either by Postgres itself or through
+# %env(trim:file:...)%. docker/secrets/ is gitignored except .gitkeep, and it is the directory
 # to back up: losing jwt_private_key logs everyone out, losing totp_secret_key makes every
 # stored TOTP factor and the recognition API key unreadable (ADR-0029).
 secrets:
-  # Two forms of the same credential, each in the format its consumer actually parses:
-  # raw for `CREATE ROLE ... PASSWORD`, and a wildcarded .pgpass line for libpq.
   db_password:
     file: ./docker/secrets/db_password
-  db_pgpass:
-    file: ./docker/secrets/db_pgpass
   db_owner_password:
     file: ./docker/secrets/db_owner_password
-  db_owner_pgpass:
-    file: ./docker/secrets/db_owner_pgpass
   jwt_passphrase:
     file: ./docker/secrets/jwt_passphrase
   jwt_private_key:

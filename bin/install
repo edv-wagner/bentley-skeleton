@@ -230,14 +230,13 @@ install_dev() {
 
 SECRET_DIR=docker/secrets
 
-# Hex only, and checked rather than assumed: these values are interpolated into a .pgpass line
-# and into SQL, and [0-9a-f] needs no escaping in either. A hand-written password containing a
-# colon would silently break .pgpass parsing, which surfaces as an authentication failure that
-# looks like a wrong password.
+# Hex only, and checked rather than assumed: the database passwords are interpolated into SQL
+# by docker/postgres/app-role.sql, and [0-9a-f] needs no escaping there. A hand-written value
+# containing a quote would turn a CREATE ROLE into a syntax error at best.
 assert_hex() {
     grep -qE '^[0-9a-f]{32,}$' "$1" || die \
         "$1 must contain a single hex string of at least 32 characters." \
-        "It is interpolated into a .pgpass line and into SQL, where other characters need escaping." \
+        "It is interpolated into SQL, where other characters would need escaping." \
         "Delete the file and re-run with --init to have one generated."
 }
 
@@ -256,8 +255,7 @@ prod_secrets() {
     step "Secrets"
     mkdir -p "$SECRET_DIR"
 
-    local required=(db_password db_pgpass db_owner_password db_owner_pgpass
-                    app_secret jwt_passphrase totp_secret_key)
+    local required=(db_password db_owner_password app_secret jwt_passphrase totp_secret_key)
 
     if [ "$do_init" -eq 1 ]; then
         # Deliberately not `[ -f x ] && cat x || openssl rand`: if cat failed on an existing
@@ -278,14 +276,10 @@ prod_secrets() {
 
         write_secret "$SECRET_DIR/db_password"       "$app_pw"
         write_secret "$SECRET_DIR/db_owner_password" "$owner_pw"
-        # Wildcarded on host, port and database: renaming any of them must not silently break
-        # authentication, and the role name is the only part that identifies the credential.
-        write_secret "$SECRET_DIR/db_pgpass"       "*:*:*:${DB_USER}:${app_pw}"
-        write_secret "$SECRET_DIR/db_owner_pgpass" "*:*:*:${DB_OWNER}:${owner_pw}"
-        write_secret "$SECRET_DIR/app_secret"      "$(openssl rand -hex 32)"
-        write_secret "$SECRET_DIR/jwt_passphrase"  "$(openssl rand -hex 32)"
+        write_secret "$SECRET_DIR/app_secret"        "$(openssl rand -hex 32)"
+        write_secret "$SECRET_DIR/jwt_passphrase"    "$(openssl rand -hex 32)"
         # 32 raw bytes; SodiumSecretBox refuses anything else and the container fails to build.
-        write_secret "$SECRET_DIR/totp_secret_key" "$(openssl rand -base64 32)"
+        write_secret "$SECRET_DIR/totp_secret_key"   "$(openssl rand -base64 32)"
     fi
 
     local missing=()
