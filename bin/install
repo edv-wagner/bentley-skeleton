@@ -240,6 +240,22 @@ assert_hex() {
         "Delete the file and re-run with --init to have one generated."
 }
 
+# 0444 on the file, 0700 on the directory — and that combination is deliberate.
+#
+# Compose bind-mounts a file-backed secret with the host's own ownership and mode. The
+# container runs as uid 1000; the person deploying is whoever they are. A 0600 file owned by
+# the deploying user is therefore unreadable inside the container, which surfaces as
+# "Permission denied" from file_get_contents and, one layer up, as a database connection
+# with no password. Chowning to 1000 would need root.
+#
+# So the secrecy lives on the directory: nothing may traverse into docker/secrets, and the
+# files inside it are readable to whoever got that far. Docker mounts as root and is not
+# stopped by the directory, which is exactly the asymmetry wanted here.
+secure_secret_dir() {
+    mkdir -p "$SECRET_DIR"
+    chmod 700 "$SECRET_DIR"
+}
+
 write_secret() {
     local path="$1" value="$2"
     [ -e "$path" ] && return 0
@@ -247,13 +263,13 @@ write_secret() {
     # base64 key. The config reads these through %env(trim:file:...)%, which strips it — but
     # Postgres reads db_password verbatim, so both ends have to be right.
     printf '%s' "$value" > "$path"
-    chmod 600 "$path"
+    chmod 444 "$path"
     ok "generated $path"
 }
 
 prod_secrets() {
     step "Secrets"
-    mkdir -p "$SECRET_DIR"
+    secure_secret_dir
 
     local required=(db_password db_owner_password app_secret jwt_passphrase totp_secret_key)
 
@@ -306,11 +322,16 @@ prod_keypair() {
             "Without it nobody can sign in: the token issuer has nothing to sign with."
         openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 \
             -aes-256-cbc -pass "file:$SECRET_DIR/jwt_passphrase" -out "$priv" 2>/dev/null
-        chmod 600 "$priv"
+        chmod 444 "$priv"
         openssl rsa -pubout -in "$priv" -passin "file:$SECRET_DIR/jwt_passphrase" -out "$pub" 2>/dev/null
         chmod 644 "$pub"
         ok "generated a 4096-bit keypair encrypted with the stored passphrase"
     fi
+
+    # Every secret readable by the container user, for the reason in secure_secret_dir().
+    # Applied on every run, so a file written by an earlier version — or by a person — is
+    # brought into line rather than failing at the next deploy.
+    chmod 444 "$SECRET_DIR"/* 2>/dev/null || true
 
     # An aborted earlier run can leave a private key with no public key beside it, and the
     # application needs both. Checked separately from the passphrase, because the remedy is
