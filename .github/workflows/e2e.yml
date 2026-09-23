@@ -70,6 +70,10 @@ jobs:
           docker compose exec -T app php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration
           docker compose exec -T app php bin/console lexik:jwt:generate-keypair --skip-if-exists --no-interaction
           docker compose exec -T app php bin/console app:acl:sync-permissions
+          # This database is created fresh for this job and deleted with it, so it may say so.
+          # Nothing else in the repository marks a database; production never gets this row,
+          # which is what stops the suite from ever running against it (ADR-0045).
+          docker compose exec -T app php bin/console app:database:mark-disposable --note="GitHub Actions e2e job"
           docker compose exec -T app php bin/console doctrine:fixtures:load --no-interaction
 
       # Now that migrations are applied, readiness must actually pass. The container

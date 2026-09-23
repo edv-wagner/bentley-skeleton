@@ -39,6 +39,8 @@ Generated inventories — use these to find existing code instead of writing a s
 ```
 make up                 start the dev stack (API :8080, SPA :5173)
 make migrate fixtures   apply migrations, load the demo dataset
+make db-mark-disposable declare this database throwaway — fixtures, db-reset and e2e refuse
+                        to destroy anything without it (ADR-0045)
 make check              everything CI runs except e2e — run this before you say you are done
 make fix                apply every safe automatic fix (cs-fixer, then Rector)
 make stan               PHPStan at max, including the architecture rules

@@ -30,6 +30,7 @@ endif
 HOST_BACKEND := cd backend &&
 
 .PHONY: help up down restart sh logs ps migrate migrate-down fixtures db-reset env \
+        db-assert-disposable db-mark-disposable \
         test test-db test-unit test-integration test-functional coverage \
         lint fix stan arch proof docs docs-check e2e front-lint front-test front-build front-budget \
         adr endpoint service \
@@ -80,13 +81,30 @@ migrate: ## Apply pending migrations
 migrate-down: ## Roll the last migration back (CI proves every migration is reversible)
 	$(RUN_BACKEND) $(PHP) bin/console doctrine:migrations:migrate prev --no-interaction
 
-fixtures: ## Load the demo dataset (admin, user, groups, roles, sample ACEs)
+# Every target below that destroys data passes through this first. The mark lives in the
+# database, not in the environment, so a dev container pointed at a production DATABASE_URL
+# is refused just like production itself would be (ADR-0045).
+db-assert-disposable:
+	$(RUN_BACKEND) $(PHP) bin/console app:database:assert-disposable
+
+NOTE ?= Local development stack
+
+db-mark-disposable: ## Declare THIS database throwaway, so fixtures, db-reset and e2e may wipe it
+	$(RUN_BACKEND) $(PHP) bin/console app:database:mark-disposable --note="$(NOTE)"
+
+fixtures: db-assert-disposable ## Load the demo dataset (admin, user, groups, roles, sample ACEs)
+	# Loading purges every table first, which is why the assertion above is not optional.
 	$(RUN_BACKEND) $(PHP) bin/console doctrine:fixtures:load --no-interaction
 
-db-reset: ## Drop, recreate and migrate the database, then load fixtures
+db-reset: db-assert-disposable ## Drop, recreate and migrate the database, then load fixtures
 	$(RUN_BACKEND) $(PHP) bin/console doctrine:database:drop --force --if-exists
 	$(RUN_BACKEND) $(PHP) bin/console doctrine:database:create
-	$(MAKE) migrate fixtures
+	$(MAKE) migrate
+	# The drop took the mark with it. Re-marking is honest here and nowhere else: the
+	# assertion above already proved, on the database that was dropped, that this one is a
+	# scratch database.
+	$(MAKE) db-mark-disposable NOTE="Recreated by make db-reset"
+	$(MAKE) fixtures
 
 ## ---------------------------------------------------------------- tests
 

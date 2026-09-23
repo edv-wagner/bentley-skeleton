@@ -50,6 +50,10 @@ services:
     # implementation belongs to a different context or to infrastructure we want to swap in
     # tests. There is deliberately no interface-per-service ceremony.
     App\Shared\Domain\Clock: '@App\Shared\Infrastructure\SystemClock'
+    # The "may this data be destroyed" mark, read from the database rather than from the
+    # environment (ADR-0045). Behind a port because the answer must not come from the process
+    # that is about to do the destroying.
+    App\Platform\Application\DisposableDatabaseMarker: '@App\Platform\Infrastructure\Database\DoctrineDisposableDatabaseMarker'
     App\Shared\Domain\SecretGenerator: '@App\Shared\Infrastructure\RandomSecretGenerator'
     App\Shared\Domain\SecretEncryptor: '@App\Shared\Infrastructure\Security\SodiumSecretBox'
     App\Shared\Application\AclVersionProvider: '@App\Account\Infrastructure\UserAclVersionProvider'

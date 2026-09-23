@@ -87,5 +87,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 
 | Service | Responsibility |
 |---|---|
+| `CheckDisposableDatabaseService` | Reports whether this database is marked as disposable. |
 | `CheckReadinessService` | Reports whether every dependency this application needs is reachable. |
 | `CollectMetricsService` | Gathers the application's metrics into Prometheus exposition format. |
+| `MarkDatabaseDisposableService` | Records that the data in this database may be destroyed. |
