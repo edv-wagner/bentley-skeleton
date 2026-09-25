@@ -93,6 +93,32 @@ jobs:
           echo "$body"
           grep -q '"status":"ready"' <<<"$body" || { echo "::error::readiness did not report ready"; exit 1; }
 
+      # Development serves the SPA from Vite on :5173, so the production image is the only place
+      # this container ever serves the SPA itself — and it answered 404 on every Vue route for
+      # months without anything noticing. A deep link has to reach index.html, and a missing
+      # hashed bundle must NOT: HTML cached as immutable JavaScript breaks the client for a year.
+      - name: The SPA is served, deep links included
+        run: |
+          set -euo pipefail
+          out="$(docker compose -f compose.yaml -f compose.prod.yaml exec -T app php -r '
+            $ctx = stream_context_create(["http" => ["ignore_errors" => true]]);
+            foreach (["/", "/login", "/display/export", "/assets/does-not-exist.js", "/.env", "/api/v1/does-not-exist"] as $p) {
+              $body = (string) @file_get_contents("http://127.0.0.1:80".$p, false, $ctx);
+              $status = explode(" ", $http_response_header[0] ?? "x none")[1];
+              echo $p, " ", $status, " ", str_contains($body, "<div id=\"app\"") ? "spa" : "other", "\n";
+            }
+          ')"
+          echo "$out"
+          for p in / /login /display/export; do
+            grep -qx "$p 200 spa" <<<"$out" || { echo "::error::$p does not serve the SPA"; exit 1; }
+          done
+          grep -qx "/assets/does-not-exist.js 404 other" <<<"$out" \
+            || { echo "::error::a missing asset must be a 404, not index.html"; exit 1; }
+          grep -qx "/.env 404 other" <<<"$out" \
+            || { echo "::error::a dotfile must be a 404"; exit 1; }
+          grep -qx "/api/v1/does-not-exist 404 other" <<<"$out" \
+            || { echo "::error::an unknown API path must reach Symfony, not the SPA"; exit 1; }
+
       # ignore_errors, because an unmarked database answers 404 BY DESIGN — that is the whole
       # point of the endpoint (a caller reading only the status code must also refuse). Without
       # it file_get_contents returns false on a 404 and the body is empty, which fails this

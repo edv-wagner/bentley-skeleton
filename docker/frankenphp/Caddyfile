@@ -23,21 +23,43 @@
 
 	encode zstd gzip
 
-	# The SPA is a static bundle with hashed filenames — safe to cache hard. index.html is
-	# not, or clients pin themselves to an old build.
-	@immutable path /assets/*
-	header @immutable Cache-Control "public, max-age=31536000, immutable"
-
-	@html path / /index.html
-	header @html Cache-Control "no-cache"
-
-	# Never serve dotfiles, whatever ends up in public/.
+	# Never serve dotfiles, whatever ends up in public/. A `handle` rather than a bare
+	# `respond`: Caddy orders `respond` after `handle`, so the SPA fallback below would
+	# otherwise answer first.
 	@dotfiles path /.*
-	respond @dotfiles 404
+	handle @dotfiles {
+		respond 404
+	}
 
-	php_server {
-		# SPA routing: a path that is not a real file and not an API route falls through to
-		# index.html so the Vue router can handle it.
-		try_files {path} /index.php /index.html
+	# Symfony owns exactly these paths. Everything else belongs to the SPA.
+	#
+	# The split is by path, not by "does a file exist": this used to be a single php_server
+	# with `try_files {path} /index.php /index.html`, and /index.php always exists — so every
+	# Vue route (/, /login, …) reached Symfony and came back 404, and the index.html fallback
+	# was unreachable. Development never showed it, because there the SPA is served by Vite
+	# on :5173 and this container only ever sees /api and /health.
+	@backend path /api/* /health/* /metrics /index.php
+	handle @backend {
+		php_server
+	}
+
+	handle {
+		# The SPA is a static bundle with hashed filenames — safe to cache hard. Everything
+		# else is not, above all index.html, or clients pin themselves to an old build.
+		@immutable path /assets/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		@revalidate not path /assets/*
+		header @revalidate Cache-Control "no-cache"
+
+		# SPA routing: a path that is not a real file falls through to index.html so the Vue
+		# router can handle it. Not under /assets/: a missing hashed bundle must be a 404, not
+		# an HTML page cached as immutable JavaScript.
+		@spa {
+			not path /assets/*
+			not file
+		}
+		rewrite @spa /index.html
+
+		file_server
 	}
 }
