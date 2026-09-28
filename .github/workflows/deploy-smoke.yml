@@ -110,7 +110,7 @@ jobs:
           set -euo pipefail
           out="$(docker compose -f compose.yaml -f compose.prod.yaml exec -T app php -r '
             $ctx = stream_context_create(["http" => ["ignore_errors" => true]]);
-            foreach (["/", "/login", "/display/export", "/assets/does-not-exist.js", "/.env", "/api/v1/does-not-exist"] as $p) {
+            foreach (["/", "/login", "/display/export", "/assets/does-not-exist.js", "/.env", "/api/v1/does-not-exist", "/api/doc.json"] as $p) {
               $body = (string) @file_get_contents("http://127.0.0.1:80".$p, false, $ctx);
               $status = explode(" ", $http_response_header[0] ?? "x none")[1];
               echo $p, " ", $status, " ", str_contains($body, "<div id=\"app\"") ? "spa" : "other", "\n";
@@ -126,6 +126,10 @@ jobs:
             || { echo "::error::a dotfile must be a 404"; exit 1; }
           grep -qx "/api/v1/does-not-exist 404 other" <<<"$out" \
             || { echo "::error::an unknown API path must reach Symfony, not the SPA"; exit 1; }
+          # The OpenAPI description maps every route and is registered in dev only (ADR-0054).
+          # "other", not "spa": Symfony must answer, or the SPA fallback would hide a regression.
+          grep -qx "/api/doc.json 404 other" <<<"$out" \
+            || { echo "::error::the production image serves the OpenAPI description (ADR-0054)"; exit 1; }
 
       # ignore_errors, because an unmarked database answers 404 BY DESIGN — that is the whole
       # point of the endpoint (a caller reading only the status code must also refuse). Without
