@@ -108,15 +108,10 @@ final class DocumentGeneratorTest extends KernelTestCase
         $content = $this->generate('endpoints');
         $router = self::getContainer()->get(RouterInterface::class);
 
+        // Every route, unfiltered: the test router holds only this application's endpoints.
+        // nelmio's /api/doc.json, which this loop used to skip, is registered in dev only
+        // (ADR-0054). A bundle route appearing here is a finding, not something to skip.
         foreach ($router->getRouteCollection() as $name => $route) {
-            // Only this application's endpoints. /api/doc.json belongs to nelmio and is not
-            // something a reader of ENDPOINTS.md is looking for.
-            $controller = $route->getDefault('_controller');
-
-            if (!\is_string($controller) || !str_starts_with($controller, 'App\\Api\\')) {
-                continue;
-            }
-
             self::assertStringContainsString(
                 $route->getPath(),
                 $content,

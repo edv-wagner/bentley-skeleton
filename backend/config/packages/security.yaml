@@ -58,7 +58,6 @@ security:
         # is checkable per endpoint (INV-11) and appears in docs/ENDPOINTS.md. Path-prefix
         # rules here would be a second, invisible authorization system that no test walks
         # and no inventory lists — and the two would eventually disagree.
-        - { path: ^/api/doc, roles: PUBLIC_ACCESS }
         - { path: ^/api/, roles: PUBLIC_ACCESS }
 
 when@test:
