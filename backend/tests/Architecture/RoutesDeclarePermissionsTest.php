@@ -30,6 +30,12 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  * `#[CurrentUser]` argument answers 401 whether or not it declares a permission, which is
  * exactly why the behavioural check alone is not enough.)
  *
+ * It walks every route under /api/, not only the ones whose controller lives in App\Api. A
+ * bundle can register a route there too, and its controller carries no attribute this repo
+ * controls — that is how nelmio's /api/doc.json was public in production without any check
+ * noticing (ADR-0054). A third-party route under /api/ either does not exist in this
+ * environment, or is listed in INTENTIONALLY_PUBLIC with the reason.
+ *
  * No #[CoversNothing] here, deliberately. It reads as "this test targets no particular
  * class", but what it actually tells PHPUnit is "record no coverage from this test" — which
  * silently zeroed the entire functional suite's contribution to the coverage report, and made
@@ -60,9 +66,10 @@ final class RoutesDeclarePermissionsTest extends KernelTestCase
     {
         $undeclared = [];
 
-        foreach ($this->applicationRoutes() as $name => $class) {
-            if (null === $this->declaredPermission($class)) {
-                $undeclared[] = \sprintf('%s (%s)', $name, $class);
+        foreach ($this->applicationRoutes() as $name => $controller) {
+            // A bundle's controller cannot carry our attribute; the next test holds those.
+            if ($this->isOwnController($controller) && null === $this->declaredPermission($controller)) {
+                $undeclared[] = \sprintf('%s (%s)', $name, $controller);
             }
         }
 
@@ -74,13 +81,35 @@ final class RoutesDeclarePermissionsTest extends KernelTestCase
         ));
     }
 
+    public function testNoThirdPartyRouteUnderApiIsSilentlyPublic(): void
+    {
+        $unlisted = [];
+
+        foreach ($this->applicationRoutes() as $name => $controller) {
+            if (!$this->isOwnController($controller)
+                && null === $this->declaredPermission($controller)
+                && !isset(self::INTENTIONALLY_PUBLIC[$name])) {
+                $unlisted[] = \sprintf('%s (%s)', $name, $controller);
+            }
+        }
+
+        self::assertSame([], $unlisted, \sprintf(
+            "These routes under /api/ belong to a bundle, not to App\\Api, and carry no #[IsGranted]:\n  %s\n"
+            .'The firewall lets every /api/ path through to the endpoint, so a bundle route there is '
+            .'public in every environment it is registered in. Register it for dev only (when@dev in '
+            .'config/routes/), or — if it really must be public — add it to INTENTIONALLY_PUBLIC with '
+            .'the reason (INV-11, ADR-0054).',
+            implode("\n  ", $unlisted),
+        ));
+    }
+
     public function testOnlyTheListedRoutesArePublic(): void
     {
         $unexpected = [];
 
-        foreach ($this->applicationRoutes() as $name => $class) {
-            if ('PUBLIC_ACCESS' === $this->declaredPermission($class) && !isset(self::INTENTIONALLY_PUBLIC[$name])) {
-                $unexpected[] = \sprintf('%s (%s)', $name, $class);
+        foreach ($this->applicationRoutes() as $name => $controller) {
+            if ('PUBLIC_ACCESS' === $this->declaredPermission($controller) && !isset(self::INTENTIONALLY_PUBLIC[$name])) {
+                $unexpected[] = \sprintf('%s (%s)', $name, $controller);
             }
         }
 
@@ -107,7 +136,12 @@ final class RoutesDeclarePermissionsTest extends KernelTestCase
     }
 
     /**
-     * @return array<string, class-string>
+     * Every route this application answers under its authorization rules: its own controllers
+     * wherever they are mounted (the health probes and /metrics live outside /api/), and every
+     * route under /api/ whoever registered it.
+     *
+     * @return array<string, string> route name => controller class, or the controller string
+     *                               as routed when it is not a class (a bundle's service id)
      */
     private function applicationRoutes(): array
     {
@@ -118,28 +152,33 @@ final class RoutesDeclarePermissionsTest extends KernelTestCase
 
         foreach ($router->getRouteCollection() as $name => $route) {
             $controller = $route->getDefault('_controller');
+            $controller = \is_string($controller) ? $controller : '';
+            $class = str_contains($controller, '::') ? (string) strstr($controller, '::', true) : $controller;
 
-            if (!\is_string($controller) || !str_starts_with($controller, 'App\\Api\\')) {
-                continue;
-            }
-
-            $class = str_contains($controller, '::') ? strstr($controller, '::', true) : $controller;
-
-            if (\is_string($class) && class_exists($class)) {
-                /** @var class-string $class */
-                $routes[$name] = $class;
+            if ($this->isOwnController($class) || str_starts_with($route->getPath(), '/api/')) {
+                $routes[$name] = '' === $class ? '(no controller)' : $class;
             }
         }
 
         return $routes;
     }
 
-    /**
-     * @param class-string $class
-     */
-    private function declaredPermission(string $class): ?string
+    private function isOwnController(string $controller): bool
     {
-        $reflection = new ReflectionClass($class);
+        return str_starts_with($controller, 'App\\Api\\') && class_exists($controller);
+    }
+
+    /**
+     * A controller that is not a class — nelmio's routes point at a service id — declares
+     * nothing, which is exactly what makes it silently public.
+     */
+    private function declaredPermission(string $controller): ?string
+    {
+        if (!class_exists($controller)) {
+            return null;
+        }
+
+        $reflection = new ReflectionClass($controller);
         $attributes = $reflection->getAttributes(IsGranted::class);
 
         if ($reflection->hasMethod('__invoke')) {
