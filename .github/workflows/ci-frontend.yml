@@ -13,8 +13,16 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Skips the jobs below on a documentation-only change (see scope.yml).
+  scope:
+    uses: ./.github/workflows/scope.yml
+
   check:
     name: lint, types, tests, build
+    needs: scope
+    # Fail open: skip only on an explicit "docs only". If scope itself fails, its output is
+    # empty and the job runs; a skipped required check would count as passed (ADR-0052).
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     defaults:
       run:

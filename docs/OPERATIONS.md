@@ -207,6 +207,24 @@ apart would otherwise read the same latest tag and compute the same next version
 **If tag protection is enabled** (see below), the rule must allow `github-actions[bot]` to
 create tags, or the job fails at the push with a 403.
 
+### Tags without an image
+
+Only a tag that has an image can be deployed. Two do not, and neither will get one: building the
+same commit later would publish different bytes under a version that already exists (ADR-0049).
+
+| Tag | Why there is no image |
+|---|---|
+| `v0.1.6` | The cache export failed and took the push with it (ADR-0049) |
+| `v0.1.10` | Set by hand on 2026-09-25 while the Actions quota was exhausted; only the workflow publishes |
+
+`v0.1.7` to `v0.1.9` still serve the SPA wrongly: every deep link ends in a 404.
+Deploy `v0.1.11` or later. Images up to `v0.1.10` are under `ghcr.io/blackburn2601/bentley-skeleton`,
+from `v0.1.11` on under `ghcr.io/edv-wagner/bentley-skeleton`. To check that a tag has an image:
+
+```bash
+docker buildx imagetools inspect ghcr.io/edv-wagner/bentley-skeleton:<tag>
+```
+
 ## Branch protection
 
 Two repository rulesets, both enforced without bypass (ADR-0052). Their definitions live in
@@ -219,6 +237,10 @@ Two repository rulesets, both enforced without bypass (ADR-0052). Their definiti
   `CODEOWNERS` file: with a single developer an author cannot approve their own PR.
 - **`release tags`** (`v*`): tags cannot be moved or deleted. Creating them stays allowed, so
   the release job above can push.
+
+On a documentation-only change (`docs/**`, `*.md`) the jobs of `ci-backend`, `ci-frontend`,
+`e2e` and `deploy-smoke` skip themselves (`.github/workflows/scope.yml`); a skipped job counts
+as passed. They skip only on an explicit "docs only" — if the scope job fails, they run.
 
 Renaming a job means updating `main.json` in the same change — the old name stays required,
 never reports, and blocks every pull request.

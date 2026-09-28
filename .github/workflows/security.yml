@@ -5,9 +5,9 @@ on:
   push:
     branches: [main]
   schedule:
-    # Nightly. A dependency that was clean yesterday can be a known CVE today, and nobody
+    # Weekly (Friday). A dependency that was clean last week can be a known CVE today, and nobody
     # opens a PR to tell you.
-    - cron: '17 3 * * *'
+    - cron: '17 3 * * 5'
 
 permissions:
   contents: read
