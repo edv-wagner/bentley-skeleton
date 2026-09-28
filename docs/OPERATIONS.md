@@ -209,16 +209,19 @@ create tags, or the job fails at the push with a 403.
 
 ## Branch protection
 
-Configure on the default branch — this cannot be committed to the repository, so it is
-recorded here:
+Two repository rulesets, both enforced without bypass (ADR-0052). Their definitions live in
+`.github/rulesets/`; after changing a file, apply it with
+`gh api -X PUT repos/edv-wagner/bentley-skeleton/rulesets/<id> --input .github/rulesets/<file>.json`.
 
-- Require pull requests; no direct pushes.
-- Require these checks: `ci-backend`, `ci-frontend`, `architecture`, `docs`, `security`,
-  `codeql`, `e2e`.
-- Require branches to be up to date before merging.
-- Require review from `CODEOWNERS`.
-- Dismiss stale approvals on new commits.
-- Restrict who can push to tags.
+- **`main`**: pull requests only; no direct push, force-push or deletion. All 15 jobs of
+  `architecture`, `ci-backend`, `ci-frontend`, `deploy-smoke`, `docs`, `e2e` and `security`
+  are required, and the branch must be up to date. No review is required, and there is no
+  `CODEOWNERS` file: with a single developer an author cannot approve their own PR.
+- **`release tags`** (`v*`): tags cannot be moved or deleted. Creating them stays allowed, so
+  the release job above can push.
+
+Renaming a job means updating `main.json` in the same change — the old name stays required,
+never reports, and blocks every pull request.
 
 ## Runbook: common failures
 
