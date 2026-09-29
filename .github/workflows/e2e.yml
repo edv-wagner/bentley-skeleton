@@ -97,6 +97,16 @@ jobs:
           docker compose logs --tail=50 app
           exit 1
 
+      # The other half of ADR-0054: production answers 404 (deploy-smoke), the dev stack still
+      # serves the description. Without this, a mistyped `when@dev` key, which the routing
+      # loader skips silently, or a deleted route file would take the spec away from
+      # developers with every check still green.
+      - name: The dev stack serves the OpenAPI description (ADR-0054)
+        # Fetched into a variable first: `curl | grep -q` under the runner's pipefail can fail
+        # on curl's SIGPIPE once grep has already found its match.
+        run: |
+          spec=$(curl -fsS localhost:8080/api/doc.json) && grep -q '"openapi"' <<<"$spec" \
+            || { echo "::error::the dev stack no longer serves /api/doc.json (ADR-0054)"; exit 1; }
 
       - name: Run the suite
         working-directory: frontend

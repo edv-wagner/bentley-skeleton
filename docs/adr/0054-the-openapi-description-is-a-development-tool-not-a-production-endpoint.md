@@ -7,11 +7,13 @@
 ## Context
 
 NelmioApiDocBundle generates an OpenAPI description of every route and was installed with its
-recipe defaults: the bundle enabled in every environment, the route `app.swagger` →
-`GET /api/doc.json` registered in every environment, and an `access_control` entry
-`^/api/doc → PUBLIC_ACCESS` in `security.yaml`. Production therefore handed any anonymous
-caller a complete map of the API — every path, method, parameter and response shape,
-including the administration endpoints the caller could never use.
+recipe defaults: the bundle enabled in every environment and the route `app.swagger` →
+`GET /api/doc.json` registered in every environment. Phase 4 (9c2f9e4, authentication and the
+error contract) then added an explicit `access_control` entry `^/api/doc → PUBLIC_ACCESS` to
+`security.yaml` by hand. The route was public by default, but that rule was a local decision
+to keep it public, and nobody questioned it afterwards. Production therefore handed any
+anonymous caller a complete map of the API — every path, method, parameter and response
+shape, including the administration endpoints the caller could never use.
 
 Nothing checked for this. INV-11 ("every endpoint declares its permission") is enforced by
 `ControllerMustHaveIsGrantedRule`, which reads `src/Api`, and by
@@ -45,8 +47,9 @@ image answers 404 on `/api/doc.json`.
   map, and several of the listed endpoints are ones only an administrator reaches.
 - The gap that let it happen is closed for the next bundle too: a third-party route, under
   `/api/` or anywhere else, is now a build failure until someone decides about it.
-- Three checks agree: the functional test (test env, 404), the route test (no silent public
-  route), and deploy-smoke (the real production image, 404).
+- Four checks agree: the functional test (test env, 404), the route test (no silent public
+  route), deploy-smoke (the real production image, 404), and the e2e job (the dev stack still
+  answers 200 with the description).
 
 ### Negative
 
@@ -92,3 +95,8 @@ which `DocumentGeneratorTest` filters with too). No data, no client contract.
 - `backend/tests/Architecture/RoutesDeclarePermissionsTest.php` — every route, with a negative control
 - `backend/tests/Functional/Platform/ApiDescriptionIsNotServedTest.php` — 404 outside dev
 - `.github/workflows/deploy-smoke.yml` — the production image answers 404
+- `.github/workflows/e2e.yml` — the dev stack still serves it
+- `backend/tests/Integration/Docs/DocumentGeneratorTest.php` and
+  `EndpointInventoryGenerator::lists()` — the nelmio skip removed; the test filters routes by
+  the generator's own rule
+- `README.md` — the API description is at `/api/doc.json`, in the dev stack only
