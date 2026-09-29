@@ -28,9 +28,12 @@ Nobody uses the file at runtime. The SPA does not read it, no client is generate
 `config/routes/nelmio_api_doc.yaml`); `prod` and `test` answer 404. The `^/api/doc` entry
 leaves `security.yaml`.
 
-`RoutesDeclarePermissionsTest` now walks every route under `/api/`, whoever registered it. A
-bundle route there without `#[IsGranted]` fails the build unless it is listed in
-`INTENTIONALLY_PUBLIC` with its reason. The deploy-smoke rehearsal asserts that the production
+`RoutesDeclarePermissionsTest` now walks every route, whoever registered it and wherever it
+is mounted: Caddy hands `/api/*`, `/health/*`, `/metrics` and `/index.php` (Symfony's `/`) to
+Symfony, and `access_control` restricts no path, so the reachable surface is every route
+Symfony registers. A bundle route without `#[IsGranted]` fails the build unless it is listed in
+`INTENTIONALLY_PUBLIC` with its reason. A negative control in the same test hands the check a
+router with a bundle route on every build, so a regression in the walk cannot pass silently. The deploy-smoke rehearsal asserts that the production
 image answers 404 on `/api/doc.json`.
 
 ## Consequences
@@ -40,10 +43,10 @@ image answers 404 on `/api/doc.json`.
 - The production API no longer describes itself to anonymous callers. Obscurity is not the
   control — every endpoint still authorizes itself — but there is no reason to hand out the
   map, and several of the listed endpoints are ones only an administrator reaches.
-- The gap that let it happen is closed for the next bundle too: a third-party route under
-  `/api/` is now a build failure until someone decides about it.
+- The gap that let it happen is closed for the next bundle too: a third-party route, under
+  `/api/` or anywhere else, is now a build failure until someone decides about it.
 - Three checks agree: the functional test (test env, 404), the route test (no silent public
-  route under `/api/`), and deploy-smoke (the real production image, 404).
+  route), and deploy-smoke (the real production image, 404).
 
 ### Negative
 
@@ -83,6 +86,6 @@ data, no client contract.
 
 - `backend/config/routes/nelmio_api_doc.yaml` — the route under `when@dev`
 - `backend/config/packages/security.yaml` — the `^/api/doc` entry removed
-- `backend/tests/Architecture/RoutesDeclarePermissionsTest.php` — every route under `/api/`
+- `backend/tests/Architecture/RoutesDeclarePermissionsTest.php` — every route, with a negative control
 - `backend/tests/Functional/Platform/ApiDescriptionIsNotServedTest.php` — 404 outside dev
 - `.github/workflows/deploy-smoke.yml` — the production image answers 404
