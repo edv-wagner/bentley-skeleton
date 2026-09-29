@@ -78,9 +78,12 @@ image answers 404 on `/api/doc.json`.
 
 ## Reversal cost
 
-Cheap. Move the route out of `when@dev`, restore the `access_control` line, add `app.swagger`
-to `INTENTIONALLY_PUBLIC` with a reason, and drop the path from the deploy-smoke 404 list. No
-data, no client contract.
+Cheap. Move the route out of `when@dev`, add `app.swagger` to `INTENTIONALLY_PUBLIC` with a
+reason, delete `ApiDescriptionIsNotServedTest`, and drop the path from the deploy-smoke 404
+list. The `access_control` line need not come back: `^/api/ → PUBLIC_ACCESS` already covers
+the path. `docs/ENDPOINTS.md` does not change and its test does not object, because the
+inventory lists this application's own controllers only (`EndpointInventoryGenerator::lists()`,
+which `DocumentGeneratorTest` filters with too). No data, no client contract.
 
 ## Implemented by
 

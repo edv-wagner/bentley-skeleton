@@ -65,13 +65,27 @@ final readonly class EndpointInventoryGenerator implements DocumentGenerator
         return $md;
     }
 
+    /**
+     * Whether a route belongs in this inventory: one of this application's own controllers.
+     *
+     * Public so that the inventory's test filters with this rule rather than a copy of it. A
+     * bundle's route is left out on purpose. `make docs` runs in dev, where dev-only bundle
+     * routes exist that production does not have (nelmio's /api/doc.json, the error preview),
+     * and a bundle controller carries no #[IsGranted] to report. Whether such a route may exist
+     * at all is RoutesDeclarePermissionsTest's question, not this document's (ADR-0054).
+     */
+    public static function lists(Route $route): bool
+    {
+        return self::controllerOf($route) instanceof ReflectionClass;
+    }
+
     /** @return list<array{methods: string, path: string, permission: string, request: string, controller: string}> */
     private function collect(): array
     {
         $rows = [];
 
         foreach ($this->router->getRouteCollection() as $route) {
-            $reflection = $this->controllerOf($route);
+            $reflection = self::controllerOf($route);
 
             if (!$reflection instanceof ReflectionClass) {
                 continue;
@@ -101,7 +115,7 @@ final readonly class EndpointInventoryGenerator implements DocumentGenerator
      *
      * @return ReflectionClass<object>|null
      */
-    private function controllerOf(Route $route): ?ReflectionClass
+    private static function controllerOf(Route $route): ?ReflectionClass
     {
         $controller = $route->getDefault('_controller');
 

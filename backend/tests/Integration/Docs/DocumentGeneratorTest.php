@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace App\Tests\Integration\Docs;
 
 use App\Acl\Domain\PermissionCatalog;
+use App\Api\Display\ListDisplayItemsController;
+use App\Platform\Infrastructure\Docs\EndpointInventoryGenerator;
 use App\Shared\Application\Docs\DocumentGenerator;
 use App\Tests\Support\DocumentGenerators;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\Routing\Route;
+use Symfony\Component\Routing\RouteCollection;
 use Symfony\Component\Routing\RouterInterface;
 
 /**
@@ -108,16 +112,41 @@ final class DocumentGeneratorTest extends KernelTestCase
         $content = $this->generate('endpoints');
         $router = self::getContainer()->get(RouterInterface::class);
 
-        // Every route, unfiltered: the test router holds only this application's endpoints.
-        // nelmio's /api/doc.json, which this loop used to skip, is registered in dev only
-        // (ADR-0054). A bundle route appearing here is a finding, not something to skip.
+        // Filtered by the generator's own rule, not a copy of it: the inventory lists this
+        // application's controllers. A bundle route is RoutesDeclarePermissionsTest's to judge
+        // (ADR-0054); held here, one listed in INTENTIONALLY_PUBLIC would fail a check that
+        // `make docs` cannot satisfy.
         foreach ($router->getRouteCollection() as $name => $route) {
+            if (!EndpointInventoryGenerator::lists($route)) {
+                continue;
+            }
+
             self::assertStringContainsString(
                 $route->getPath(),
                 $content,
                 \sprintf('Route %s (%s) is missing from docs/ENDPOINTS.md.', $name, $route->getPath()),
             );
         }
+    }
+
+    /**
+     * A bundle route, such as nelmio's /api/doc.json in dev, neither enters the inventory nor
+     * trips the check above, while our own route next to it is listed.
+     */
+    public function testTheEndpointInventoryListsOurRoutesAndLeavesBundleRoutesOut(): void
+    {
+        $routes = new RouteCollection();
+        $routes->add('ours', new Route('/api/v1/display/items', ['_controller' => ListDisplayItemsController::class]));
+        $routes->add('bundle', new Route('/api/doc.json', ['_controller' => 'nelmio_api_doc.controller.swagger']));
+
+        $router = self::createStub(RouterInterface::class);
+        $router->method('getRouteCollection')->willReturn($routes);
+        $content = (new EndpointInventoryGenerator($router))->generate();
+
+        self::assertTrue(EndpointInventoryGenerator::lists($routes->get('ours') ?? self::fail('no route')));
+        self::assertFalse(EndpointInventoryGenerator::lists($routes->get('bundle') ?? self::fail('no route')));
+        self::assertStringContainsString('`/api/v1/display/items`', $content);
+        self::assertStringNotContainsString('/api/doc.json', $content);
     }
 
     public function testTheEndpointInventoryRecordsThePermissionEachEndpointRequires(): void
