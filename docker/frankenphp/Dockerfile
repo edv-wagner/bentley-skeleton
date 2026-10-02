@@ -202,9 +202,27 @@ RUN mkdir -p /run/secrets \
          : > "/run/secrets/$s"; \
        done
 
-RUN composer dump-autoload --classmap-authoritative --no-dev \
+# The image carries no .env, and nothing in it decides the configuration (ADR-0056).
+#
+# backend/.env is excluded from the build context. The warmup boots the kernel and needs a .env
+# to exist, so it gets the committed TEMPLATE for the length of this one RUN and the file is gone
+# again before the layer is written — no placeholder secrets, nothing a published image could be
+# suspected of leaking. The secret slots in the template are empty, and that is enough: the prod
+# configuration reads the secrets from the stand-in files above, not from the environment.
+#
+# At runtime the deployment's own backend/.env reaches the container as real environment
+# variables (compose.prod.yaml, env_file). The .env.local.php below returns an empty array, which
+# tells Symfony's Dotenv not to look for a .env file at all. A variable the deployment did not
+# set therefore fails with "Environment variable not found" — loudly, and bin/install looks for
+# exactly that in a throwaway container before it replaces anything — instead of quietly taking
+# a development default from a file baked in by whoever built the image. That quiet default is
+# how production ran with HSTS off and DEFAULT_URI=http://localhost while backend/.env on the
+# server said otherwise.
+RUN cp /app/.env.example /app/.env \
+    && composer dump-autoload --classmap-authoritative --no-dev \
     && php bin/console cache:warmup --env=prod --no-debug \
-    && rm -f /usr/local/bin/composer \
+    && rm -f /app/.env /usr/local/bin/composer \
+    && printf '<?php\n\n// See the Dockerfile: the configuration comes from the environment only.\nreturn [];\n' > /app/.env.local.php \
     && chown -R app:app /app/vendor /app/var
 
 USER app
@@ -228,6 +246,10 @@ CMD ["frankenphp", "run", "--config", "/etc/frankenphp/Caddyfile"]
 FROM runtime AS dev
 
 USER root
+
+# Development reads backend/.env like any Symfony app does. Without this, a dev image run
+# without the source mount would inherit the runtime stage's "environment only" switch.
+RUN rm -f /app/.env.local.php
 
 COPY --from=vendor /usr/bin/composer /usr/local/bin/composer
 COPY docker/frankenphp/php.dev.ini /usr/local/etc/php/conf.d/zz-dev.ini

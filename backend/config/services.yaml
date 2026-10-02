@@ -8,6 +8,12 @@ parameters:
     app.name: 'bentley-skeleton'
     app.cookie_prefix: 'bentley'
 
+    # A default for a variable added after backend/.env stopped being committed (ADR-0028): a
+    # developer's existing file does not have it, and generate-env never rewrites one. A
+    # production deployment does not fall back to it unnoticed: bin/install refuses a
+    # backend/.env that lacks a key the template names.
+    env(SECURITY_HSTS_MAX_AGE): '31536000'
+
 services:
     _defaults:
         autowire: true
@@ -138,6 +144,7 @@ services:
             # HSTS there pins the whole domain to https and remembers it long after you have
             # stopped wanting it.
             $hstsEnabled: '%env(bool:SECURITY_HSTS_ENABLED)%'
+            $hstsMaxAge: '%env(int:SECURITY_HSTS_MAX_AGE)%'
 
     App\Api\Listener\CsrfDoubleSubmitSubscriber:
         arguments:

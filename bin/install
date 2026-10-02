@@ -453,44 +453,148 @@ prod_grants() {
     ok "privileges granted; append-only audit log verified"
 }
 
+# Every complaint names its own consequence, so an operator fixing them one at a time does not
+# have to guess. --yes turns the refusal into warnings. Called with the complaints as arguments;
+# none means nothing to say.
+refuse_unless_yes() {
+    local title="$1" c
+    shift
+    [ $# -gt 0 ] || return 0
+    if [ "$assume_yes" -eq 1 ]; then
+        for c in "$@"; do note "WARNING: $c"; done
+    else
+        die "$title" "$@" "Fix them, or pass --yes to proceed anyway."
+    fi
+}
+
+# The application's view of its own configuration, read from INSIDE a container rather than
+# from backend/.env on the host. Until ADR-0056 the two disagreed: the file said HSTS on and the
+# real domain, the container ran on the .env baked into the image, and this script checked the
+# file and reported success.
+#
+# The probe boots the environment exactly as the application does (Dotenv::bootEnv), so it
+# reports what the code will see — for an image without a .env as for an older one with it.
+#   run   a throwaway container from the image about to be deployed, before anything is replaced
+#   exec  the container that is running now
+prod_effective_config() {
+    local probe='require "vendor/autoload.php";
+        (new Symfony\Component\Dotenv\Dotenv())->bootEnv("/app/.env");
+        foreach (["SECURITY_HSTS_ENABLED", "SECURITY_HSTS_MAX_AGE", "CORS_ALLOW_ORIGIN", "TRUSTED_HOSTS", "DEFAULT_URI", "LOCK_DSN"] as $k) {
+            printf("%s=%s\n", $k, $_SERVER[$k] ?? "");
+        }
+        printf("IMAGE_DOTENV=%s\n", is_file("/app/.env") ? "present" : "absent");'
+    case "$1" in
+        run)  compose run --rm --no-deps -T app php -r "$probe" ;;
+        exec) compose exec -T app php -r "$probe" ;;
+    esac
+}
+
+prod_check_config() {
+    local values lint reason
+
+    # Before the switch, first: can the new image resolve every variable its configuration
+    # names, with the right types? Not a nicety. `compose up` replaces the app container BEFORE
+    # migrate has run, so an image that cannot boot is an outage, not a failed deploy — the old
+    # container is already gone (seen in the rehearsal). That is also why --yes does not
+    # override this one: there is no "proceed anyway" that ends in a running application.
+    if [ "$1" = run ]; then
+        if ! lint="$(compose run --rm --no-deps -T app php bin/console lint:container --resolve-env-vars 2>&1)"; then
+            reason="$(grep -E 'nvironment variable|env var' <<<"$lint" | sed 's/^ *//; s/ *$//' | head -3)"
+            die "This image cannot resolve its configuration; deploying it would replace the running app with one that does not start." \
+                "${reason:-$(tail -5 <<<"$lint")}" \
+                "Compare backend/.env with backend/.env.example. Nothing has been changed yet."
+        fi
+    fi
+
+    values="$(prod_effective_config "$1" 2>&1)" \
+        || die "Could not read the configuration from inside the container." "It said:" "${values:-<nothing>}"
+    value() { sed -n "s/^$1=//p" <<<"$values" | head -1; }
+
+    local complaints=()
+    case "$(value SECURITY_HSTS_ENABLED | tr '[:upper:]' '[:lower:]')" in
+        1|true|on|yes) : ;;
+        *) complaints+=("SECURITY_HSTS_ENABLED is off — without it browsers may downgrade to http, and __Host- cookies will not be sent") ;;
+    esac
+    case "$(value CORS_ALLOW_ORIGIN)" in
+        *localhost*) complaints+=("CORS_ALLOW_ORIGIN still matches localhost — set it to the real SPA origin") ;;
+    esac
+    [ "$(value TRUSTED_HOSTS)" = '^.*$' ] \
+        && complaints+=("TRUSTED_HOSTS still matches everything — tighten it to the real host")
+    case "$(value DEFAULT_URI)" in
+        ''|http://localhost*|https://localhost*) complaints+=("DEFAULT_URI still points at localhost — links in generated documents will be wrong") ;;
+    esac
+    [ -n "$(value LOCK_DSN)" ] \
+        || complaints+=("LOCK_DSN is empty — every request would fail on 'Unsupported Connection'; compose.prod.yaml is meant to set it")
+
+    refuse_unless_yes "The application would run on development defaults:" ${complaints[@]+"${complaints[@]}"}
+
+    note "DEFAULT_URI=$(value DEFAULT_URI)  HSTS max-age=$(value SECURITY_HSTS_MAX_AGE)s"
+    [ "$(value IMAGE_DOTENV)" = present ] \
+        && note "this image still carries its own .env (built before ADR-0056); keys missing from backend/.env fall back to it"
+    [ ${#complaints[@]} -gt 0 ] || ok "the application sees the production configuration"
+}
+
 install_prod() {
     DB_NAME="${DB_NAME:-bentley}"
     DB_USER="${DB_USER:-bentley_app}"
     DB_OWNER="${DB_OWNER:-bentley_owner}"
 
-    preflight_common
-
-    step "Production preconditions"
+    # Before the preflight, not in it: compose.prod.yaml names this file as an env_file, so
+    # without it the compose syntax check fails too — with a message about compose rather than
+    # about the file that is actually missing.
     [ -f backend/.env ] || die "backend/.env is missing." \
         "Production supplies its own (ADR-0028): copy backend/.env.example and set the" \
         "production values. This script will not generate one here — the generated secrets" \
         "would be development secrets on a production host."
+
+    preflight_common
+
+    step "Production preconditions"
     grep -qE '^APP_ENV=prod' backend/.env || die "backend/.env does not set APP_ENV=prod."
 
-    # Named individually rather than as one blanket refusal: each of these has a different
-    # consequence, and an operator fixing them one at a time should not have to guess.
-    local complaints=()
-    grep -qE '^SECURITY_HSTS_ENABLED=1' backend/.env || complaints+=("SECURITY_HSTS_ENABLED=1 — without it browsers may downgrade to http, and __Host- cookies will not be sent")
-    grep -qE '^CORS_ALLOW_ORIGIN=.*localhost' backend/.env && complaints+=("CORS_ALLOW_ORIGIN still matches localhost — set it to the real SPA origin")
-    grep -qE '^TRUSTED_HOSTS=..\^\.\*\$' backend/.env && complaints+=("TRUSTED_HOSTS still matches everything — tighten it to the real host")
-    grep -qE '^DEFAULT_URI=http://localhost' backend/.env && complaints+=("DEFAULT_URI still points at localhost — links in generated documents will be wrong")
-    if [ ${#complaints[@]} -gt 0 ]; then
-        if [ "$assume_yes" -eq 1 ]; then
-            for c in "${complaints[@]}"; do note "WARNING: $c"; done
-        else
-            die "backend/.env still holds development defaults:" "${complaints[@]}" \
-                "Fix them, or pass --yes to proceed anyway."
-        fi
-    fi
-    ok "backend/.env looks like a production configuration"
+    # The VALUES are checked later, inside a container — that is what the application reads.
+    # What only the file can tell is whether it is complete and free of secrets, because compose
+    # hands it to the container as environment (ADR-0056).
+    local complaints=() missing=() key
+    while IFS= read -r key; do
+        grep -qE "^${key}=" backend/.env || missing+=("$key")
+    done < <(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/\1/p' backend/.env.example)
+    # The image carries no .env, so a missing key is not a default: it is a boot failure.
+    [ ${#missing[@]} -eq 0 ] \
+        || complaints+=("missing, though backend/.env.example names them: ${missing[*]} — copy them over and set their production values")
+    # Production reads these three from docker/secrets/ (ADR-0050). Here they would only be
+    # exposed: everything in this file shows up in `docker inspect`.
+    for key in APP_SECRET JWT_PASSPHRASE TOTP_SECRET_KEY; do
+        grep -qE "^${key}=['\"]?[^'\"[:space:]]" backend/.env \
+            && complaints+=("$key is set — production reads it from docker/secrets/, and from here it would be visible in 'docker inspect'; leave it empty")
+    done
+    refuse_unless_yes "backend/.env is not ready for production:" ${complaints[@]+"${complaints[@]}"}
+    [ ${#complaints[@]} -gt 0 ] || ok "backend/.env names every key and holds no secret"
 
     prod_secrets
     prod_keypair
 
-    [ "$check_only" -eq 1 ] && { ok "prod preflight passed"; exit 0; }
+    if [ "$check_only" -eq 1 ]; then
+        # The values can only be read through an image. On a host that has deployed before,
+        # ./.env names the one that is running.
+        if [ -f .env ] && grep -qE '^APP_IMAGE=' .env; then
+            step "Configuration as the pinned image sees it"
+            prod_check_config run
+        else
+            note "no image pinned yet — the configuration is read back on deploy, before anything starts"
+        fi
+        ok "prod preflight passed"
+        exit 0
+    fi
 
     prod_resolve_image
     export APP_IMAGE DB_NAME DB_USER DB_OWNER
+
+    # Before anything is replaced: a throwaway container from the new image, with the same
+    # env_file and environment the real one will get. A refusal here leaves the running
+    # deployment exactly as it was.
+    step "Configuration as the new image sees it"
+    prod_check_config run
 
     prod_database
 
@@ -498,6 +602,11 @@ install_prod() {
     note "compose runs migrations to completion before the application starts"
     compose up -d --wait
     ok "containers healthy"
+
+    # And read back from what is now running, so the claim is about the live container rather
+    # than about a prediction of it.
+    step "Configuration of the running container"
+    prod_check_config exec
 
     prod_grants
 

@@ -11,6 +11,16 @@ services:
     # tomorrow, so a "rollback" to a tag is not guaranteed to be a rollback at all.
     image: ${APP_IMAGE:?set APP_IMAGE to a digest-pinned reference}
     build: !reset null
+    # The deployment's configuration, read at runtime (ADR-0056). The image carries no .env of
+    # its own, so this file is the ONLY source of the non-secret settings — HSTS, CORS,
+    # DEFAULT_URI and the rest — and a key missing here fails the boot instead of falling back.
+    # Before this, the container read the .env baked into the image and never saw this file.
+    #
+    # The block below wins over it for every key both name: that is what keeps the topology and
+    # the secret paths in this file rather than in an operator's hands. No secrets in
+    # backend/.env: everything in it is visible in `docker inspect` (ADR-0050).
+    env_file:
+      - ./backend/.env
     environment:
       APP_ENV: prod
       APP_DEBUG: 0
@@ -18,14 +28,20 @@ services:
       # Discrete connection parameters instead of DATABASE_URL, so the password can come from
       # the mounted secret: doctrine-bundle refuses an explicit password while a url is set,
       # and the credential must not sit in a DSN that `docker inspect` prints (ADR-0050).
-      # The dev file's DATABASE_URL is reset so nothing can fall back to it.
-      DATABASE_URL: !reset null
+      # Emptied, not `!reset`: a reset only removes compose.yaml's value, and the env_file
+      # above would put the template's development DSN straight back.
+      DATABASE_URL: ""
       DB_HOST: db
       DB_PORT: "5432"
       DB_NAME: ${DB_NAME:-bentley}
       DB_USER: ${DB_USER:-bentley_app}
       DB_PASSWORD_FILE: /run/secrets/db_password
       REDIS_URL: redis://redis:6379
+      # Spelled out although the template derives it as ${REDIS_URL}. Compose resolves a ${...}
+      # inside an env_file when it starts the container, against THIS block and the shell —
+      # never against a later line of the same file — so the derived value is empty wherever
+      # REDIS_URL is not set here, and every request then fails on "Unsupported Connection".
+      LOCK_DSN: redis://redis:6379
       # The remaining three secrets are read by `%env(trim:file:...)%` in the when@prod config
       # blocks. Before this, the secrets below were mounted and never read by anything.
       APP_SECRET_FILE: /run/secrets/app_secret
@@ -96,9 +112,19 @@ services:
     image: ${APP_IMAGE:?set APP_IMAGE to a digest-pinned reference}
     build: !reset null
     command: ["php", "bin/console", "doctrine:migrations:migrate", "--no-interaction", "--allow-no-migration"]
+    # The same configuration as the app, for the same reason: this container boots the whole
+    # prod kernel, and with no .env in the image it has nothing else to boot from. A missing key
+    # fails it — but compose has replaced the app container by then, so that is already an
+    # outage. bin/install resolves the configuration in a throwaway container first (ADR-0056).
+    env_file:
+      - ./backend/.env
     environment:
       APP_ENV: prod
-      DATABASE_URL: !reset null
+      DATABASE_URL: ""
+      # Both set here for the reason given on the app service. This service had neither before:
+      # it took them from the .env baked into the image.
+      REDIS_URL: redis://redis:6379
+      LOCK_DSN: redis://redis:6379
       DB_HOST: db
       DB_PORT: "5432"
       DB_NAME: ${DB_NAME:-bentley}

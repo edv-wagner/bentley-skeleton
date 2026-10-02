@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Api\Listener;
 
+use InvalidArgumentException;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 
@@ -11,14 +12,22 @@ use Symfony\Component\HttpKernel\Event\ResponseEvent;
  * The response headers that make a browser defend the user for us.
  *
  * Every one of these is set because a browser default is permissive. They cost nothing at
- * runtime and are checked by a snapshot test, so removing one is a visible act rather than a
- * quiet regression.
+ * runtime and are asserted by SecurityHeadersTest, so removing one is a visible act rather
+ * than a quiet regression.
  */
 #[AsEventListener(event: ResponseEvent::class, priority: -128)]
 final readonly class SecurityHeadersSubscriber
 {
-    public function __construct(private bool $hstsEnabled = true)
+    /**
+     * @param int $hstsMaxAge seconds a browser keeps insisting on https. 0 is not "off" but the
+     *                        way back: it makes browsers forget a policy they already stored,
+     *                        which merely ceasing to send the header never does.
+     */
+    public function __construct(private bool $hstsEnabled = true, private int $hstsMaxAge = 31536000)
     {
+        if ($hstsMaxAge < 0) {
+            throw new InvalidArgumentException(\sprintf('SECURITY_HSTS_MAX_AGE must not be negative, got %d.', $hstsMaxAge));
+        }
     }
 
     public function __invoke(ResponseEvent $event): void
@@ -59,8 +68,14 @@ final readonly class SecurityHeadersSubscriber
         // HSTS. Off by default in development, where there is no TLS — setting it on
         // http://localhost would pin the browser to https for the whole domain, and the
         // browser remembers that long after you have stopped wanting it.
+        //
+        // The max-age is configurable so a deployment can roll it out in steps: a browser that
+        // has seen it refuses to let anyone click past a certificate error until it expires.
+        // includeSubDomains covers only subdomains of the host sending it. No `preload`: from a
+        // subdomain it does nothing, and preloading the registrable domain is a decision for
+        // whoever owns that domain, not for this application.
         if ($this->hstsEnabled) {
-            $headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+            $headers->set('Strict-Transport-Security', \sprintf('max-age=%d; includeSubDomains', $this->hstsMaxAge));
         }
 
         // A JSON API renders nothing, so the strictest possible policy applies. The SPA's own

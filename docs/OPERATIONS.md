@@ -30,6 +30,7 @@ compromised container can do:
 | `cap_drop: [ALL]` | `NET_BIND_SERVICE` is added back, and only because FrankenPHP binds `:80` as a non-root user |
 | `no-new-privileges` | A setuid binary cannot escalate |
 | Docker secrets | Passwords arrive as files, not environment variables — env leaks into `docker inspect`, crash dumps and child processes |
+| `env_file: ./backend/.env` | The deployment's own configuration reaches the container at runtime. The image carries no `.env`, so nothing in it can quietly decide a setting (ADR-0056) |
 | Resource limits | One runaway container cannot starve the host |
 | No published ports | Only the ingress is reachable |
 | Separate DB roles | The app is **not** the schema owner — see below |
@@ -68,13 +69,74 @@ routine deploy cannot re-roll a key and log everyone out. It prints the administ
 temporary password once; there is no way to ask for it again.
 
 Beyond the template's defaults, `backend/.env` must set `APP_ENV=prod`,
-`SECURITY_HSTS_ENABLED=1`, a real `CORS_ALLOW_ORIGIN`, `TRUSTED_HOSTS`, `TRUSTED_PROXIES`,
-`DEFAULT_URI` and `METRICS_ALLOWED_CIDRS`. The installer names each one it still finds at a
-development default and refuses until they are fixed; `--yes` overrides it.
+`SECURITY_HSTS_ENABLED=1`, `SECURITY_HSTS_MAX_AGE` (start with `300`, see
+[HSTS](#hsts-roll-it-out-in-steps)), a real `CORS_ALLOW_ORIGIN`, `TRUSTED_HOSTS`,
+`TRUSTED_PROXIES`, `DEFAULT_URI` and `METRICS_ALLOWED_CIDRS`. The secret slots
+(`APP_SECRET`, `JWT_PASSPHRASE`, `TOTP_SECRET_KEY`) stay **empty**: production reads them from
+`docker/secrets/`. What the installer checks, and when, is described in the next section.
 
 `docker/secrets/` is then the directory to back up. Losing `jwt_private_key` signs everyone
 out; losing `totp_secret_key` makes every enrolled second factor and the stored recognition
 API key unreadable, with no way back (ADR-0029, ADR-0050).
+
+## Configuration: `backend/.env`
+
+`compose.prod.yaml` hands `backend/.env` to `app` and `migrate` as environment variables
+(`env_file`). It is the **only** source of the non-secret settings: the image carries no `.env`
+of its own (ADR-0056). Until then the container read a `.env` baked into the image at build
+time and never saw this file, so production ran with HSTS off and `DEFAULT_URI` on localhost
+while `backend/.env` said otherwise.
+
+What follows from that:
+
+- **A change takes effect with `bin/install prod`.** Compose sees the changed environment and
+  recreates the containers. Editing the file alone changes nothing.
+- **Every key the template names must be present.** A missing key is not a default; the
+  container fails to boot with `Environment variable not found`. After an upgrade, compare the
+  file with `backend/.env.example` — the installer names what is missing, and refuses before it
+  replaces anything.
+- **No secrets in it.** Everything in it is visible in `docker inspect`.
+- **No `${…}` and no `$(…)` in values.** Compose reads the file here, not Symfony. It resolves
+  `${…}` against the service definition rather than against the file, and it does not run
+  commands. `compose.prod.yaml` sets `REDIS_URL` and `LOCK_DSN` itself for that reason.
+- **Values `compose.prod.yaml` sets win.** The topology (`DB_HOST`, `REDIS_URL`, …) and the
+  secret paths stay in the overlay, out of an operator's hands.
+
+`bin/install prod` checks the file and then the values the application actually sees:
+
+| When | What | On failure |
+|---|---|---|
+| Before anything else | Every template key is present; the three secret slots are empty | Refuses |
+| After pinning the image, **before anything is replaced** | A throwaway container of the new image (`compose run`) resolves every variable the configuration names (`lint:container --resolve-env-vars`) | Refuses, **even with `--yes`** |
+| Same moment, same container | It reads the configuration exactly as the application boots it: HSTS on, `CORS_ALLOW_ORIGIN` and `DEFAULT_URI` not on localhost, `TRUSTED_HOSTS` not open, `LOCK_DSN` set | Refuses; the running deployment is untouched |
+| After `compose up` | The same reading, from the running container | Refuses — this is the proof, not the gate |
+
+`--yes` turns each refusal into a warning, except the one about resolving variables. That one
+cannot be waved through: `compose up` replaces the `app` container *before* `migrate` runs, so
+an image that cannot boot would leave nothing running. `bin/install prod --check` runs the
+file check and, on a host that has deployed before, the throwaway-container checks against the
+pinned image.
+
+**Compatibility.** An image built after ADR-0056 needs a `compose.prod.yaml` from the same
+version or later: an older overlay does not pass `backend/.env`, and the new image then has
+no configuration at all — `migrate` fails on the first missing variable. Update the checkout
+first, then deploy the image. The other way round works: an older image under the new overlay
+still prefers the real environment over its baked-in `.env`.
+
+### HSTS: roll it out in steps
+
+A browser that has seen `Strict-Transport-Security` refuses plain http for `max-age` seconds,
+and refuses to let anybody click past a certificate error for as long. `includeSubDomains`
+covers only subdomains of the host that sends it; there is no `preload`.
+
+1. `SECURITY_HSTS_MAX_AGE=300`, deploy, check a response: `curl -sI https://<host>/api/v1/auth/me`.
+2. After a day without findings: `86400`.
+3. After a week: `31536000`.
+
+**The way back is `SECURITY_HSTS_MAX_AGE=0`, not `SECURITY_HSTS_ENABLED=0`.** Zero makes every
+browser that sees it forget the policy; switching HSTS off merely stops sending the header, and
+every browser that already stored it keeps it until it expires. The SPA itself is served by
+the web server in the container, not by Symfony, and does not carry the header.
 
 ## Deploy
 
@@ -250,6 +312,9 @@ never reports, and blocks every pull request.
 | Symptom | Likely cause | Check |
 |---|---|---|
 | `app` never becomes healthy | Migrations pending | `curl /health/ready` — the `migrations` check names the count |
+| `migrate` or `app` exits with `Environment variable not found: "X"` after an upgrade | A key the new template names is missing from `backend/.env` (ADR-0056) | Compare with `backend/.env.example`; `bin/install prod --check` names every missing key |
+| Every request fails with `Unsupported Connection: ""` | `LOCK_DSN` is empty — a `${…}` in an env_file that compose resolved to nothing | `docker compose … exec app printenv LOCK_DSN`; `compose.prod.yaml` must set it |
+| `backend/.env` says one thing, the app does another | The container is not running on this file — an overlay from before ADR-0056, or no deploy since the edit | `docker compose … exec app printenv <KEY>`, then `bin/install prod` |
 | 503 from every endpoint | Database unreachable | `/health/ready` `database` check; then `docker compose logs db` |
 | Everyone rate-limited at once | `TRUSTED_PROXIES` wrong, so every client looks like the load balancer | Compare the IP in an audit row against the real client |
 | Users logged out unexpectedly | Refresh-token reuse detection fired | `security_event` for `refresh_token_reuse` — concurrent refreshes, or a genuinely stolen token |

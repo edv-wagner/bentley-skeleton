@@ -141,14 +141,8 @@ jobs:
           # The commit the tag names, not the branch head: main may already have moved on.
           ref: ${{ github.event.pull_request.merge_commit_sha }}
 
-      # PLACEHOLDER secrets, not generated ones. The image build runs `cache:warmup --env=prod`,
-      # which needs a .env to exist, and `.dockerignore` does not exclude backend/.env — so
-      # whatever is in it gets baked in and shipped to the registry. A real `openssl rand`
-      # APP_SECRET inside a published image is indistinguishable from a leaked credential.
-      # Production reads its secrets from the mounted files instead (ADR-0050).
-      - name: Placeholder environment for the build
-        run: ./bin/generate-env --placeholder
-
+      # No backend/.env is generated first: the image carries none. The build warms its cache
+      # from the committed template, and a deployment brings its own configuration (ADR-0056).
       - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
 
       - uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
