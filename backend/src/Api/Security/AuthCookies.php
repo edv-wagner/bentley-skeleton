@@ -49,7 +49,8 @@ final readonly class AuthCookies
      */
     public function __construct(private string $prefix, string $sameSite = Cookie::SAMESITE_STRICT)
     {
-        if (1 !== preg_match('/^[a-z0-9_-]+$/', $prefix)) {
+        // \z, not $: $ also matches before a trailing newline, and "bentley\n" would pass.
+        if (1 !== preg_match('/^[a-z0-9_-]+\z/', $prefix)) {
             throw new InvalidArgumentException(\sprintf('app.cookie_prefix must match [a-z0-9_-]+, got "%s".', $prefix));
         }
 

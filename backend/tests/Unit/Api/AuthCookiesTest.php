@@ -59,10 +59,16 @@ final class AuthCookiesTest extends TestCase
         yield 'space' => ['fr sche'];
         yield 'upper case' => ['Bentley'];
         yield 'separator' => ['bentley;'];
+        yield 'trailing newline' => ["bentley\n"];
     }
 
+    /**
+     * When the service is built, which is the first request that touches authentication — not
+     * at boot. The prefix is a literal in services.yaml, so a broken one fails the functional
+     * tests in CI long before a deploy (AuthenticationFlowTest pins the resulting names).
+     */
     #[DataProvider('invalidPrefixes')]
-    public function testAPrefixThatCannotBeACookieNameIsRefusedAtBoot(string $prefix): void
+    public function testAPrefixThatCannotBeACookieNameIsRefused(string $prefix): void
     {
         $this->expectException(InvalidArgumentException::class);
 
