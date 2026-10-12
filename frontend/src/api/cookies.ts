@@ -11,10 +11,12 @@
  */
 export const CSRF_COOKIE = '__Host-frische_csrf'
 
+const CSRF_COOKIE_PATTERN = new RegExp(
+  `(?:^|; )${CSRF_COOKIE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}=([^;]*)`,
+)
+
 /** The double-submit value to echo in the `X-CSRF-Token` header; null before sign-in. */
 export function readCsrfCookie(): string | null {
-  const match = document.cookie.match(
-    new RegExp(`(?:^|; )${CSRF_COOKIE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}=([^;]*)`),
-  )
+  const match = document.cookie.match(CSRF_COOKIE_PATTERN)
   return match ? decodeURIComponent(match[1]) : null
 }
