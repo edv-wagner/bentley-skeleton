@@ -1,3 +1,4 @@
+import { readCsrfCookie } from './cookies'
 import { ApiError, parseProblem } from './problem'
 
 /**
@@ -21,7 +22,6 @@ import { ApiError, parseProblem } from './problem'
  * do exactly that to itself. So concurrent 401s share ONE refresh and all wait for it.
  */
 
-const CSRF_COOKIE = '__Host-bentley_csrf'
 const CSRF_HEADER = 'X-CSRF-Token'
 const REFRESH_PATH = '/api/v1/auth/refresh'
 
@@ -64,11 +64,6 @@ export function resetClientState(): void {
   onLoadingEnd = () => {}
 }
 
-function readCookie(name: string): string | null {
-  const match = document.cookie.match(new RegExp(`(?:^|; )${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}=([^;]*)`))
-  return match ? decodeURIComponent(match[1]) : null
-}
-
 function buildHeaders(options: RequestOptions): Headers {
   const headers = new Headers(options.headers)
 
@@ -76,7 +71,7 @@ function buildHeaders(options: RequestOptions): Headers {
     headers.set('Content-Type', 'application/json')
   }
 
-  const csrf = readCookie(CSRF_COOKIE)
+  const csrf = readCsrfCookie()
   if (csrf !== null) {
     headers.set(CSRF_HEADER, csrf)
   }

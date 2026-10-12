@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 
+import { ACCESS_COOKIE } from './cookies'
+
 /**
  * The sign-in flow, in a real browser, through the Vite proxy.
  *
@@ -26,7 +28,7 @@ test.describe('sign in', () => {
 
     // The browser accepted the __Host- cookies and is sending them back.
     const cookies = await page.context().cookies()
-    const access = cookies.find((cookie) => cookie.name === '__Host-bentley_at')
+    const access = cookies.find((cookie) => cookie.name === ACCESS_COOKIE)
 
     expect(access, 'the browser should have stored the access cookie').toBeTruthy()
     expect(access!.httpOnly).toBe(true)
@@ -34,7 +36,7 @@ test.describe('sign in', () => {
     // HttpOnly means script cannot read it. If this ever returns the token, the cookie flag
     // has been lost and an XSS becomes a session theft.
     const readable = await page.evaluate(() => document.cookie)
-    expect(readable).not.toContain('__Host-bentley_at')
+    expect(readable).not.toContain(ACCESS_COOKIE)
 
     // Sign out now lives in the account menu in the shell's top bar, so the menu has to be
     // opened first. exact: true — the account page also has an "Überall abmelden" button, and
@@ -48,7 +50,7 @@ test.describe('sign in', () => {
 
     const afterSignOut = await page.context().cookies()
     const stillThere = afterSignOut.find(
-      (cookie) => cookie.name === '__Host-bentley_at' && cookie.value !== '',
+      (cookie) => cookie.name === ACCESS_COOKIE && cookie.value !== '',
     )
     expect(stillThere, 'signing out must clear the access cookie').toBeFalsy()
   })

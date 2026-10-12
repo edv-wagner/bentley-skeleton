@@ -6,7 +6,6 @@ namespace App\Tests\Functional\Account;
 
 use App\Account\Domain\User;
 use App\Acl\Domain\PermissionCatalog;
-use App\Api\Security\AuthCookies;
 use App\Shared\Infrastructure\Security\SodiumSecretBox;
 use App\Tests\Functional\ApiTestCase;
 use OTPHP\TOTP;
@@ -75,11 +74,11 @@ final class TwoFactorFlowTest extends ApiTestCase
         // Only the access cookie is set. No refresh cookie before MFA verifies — a stolen refresh
         // cookie would otherwise bypass the second factor for its whole 30-day lifetime (ADR-0026).
         $setCookies = $this->setCookieList();
-        self::assertNotNull($this->setCookieFor($setCookies, AuthCookies::ACCESS), 'The challenge rides in the access-cookie slot.');
-        self::assertNull($this->setCookieFor($setCookies, AuthCookies::REFRESH), 'No refresh cookie is issued before the second factor verifies.');
-        self::assertNull($this->setCookieFor($setCookies, AuthCookies::CSRF), 'No CSRF cookie is issued before the second factor verifies.');
+        self::assertNotNull($this->setCookieFor($setCookies, $this->authCookies->accessName()), 'The challenge rides in the access-cookie slot.');
+        self::assertNull($this->setCookieFor($setCookies, $this->authCookies->refreshName()), 'No refresh cookie is issued before the second factor verifies.');
+        self::assertNull($this->setCookieFor($setCookies, $this->authCookies->csrfName()), 'No CSRF cookie is issued before the second factor verifies.');
 
-        $access = (string) $this->setCookieFor($setCookies, AuthCookies::ACCESS);
+        $access = (string) $this->setCookieFor($setCookies, $this->authCookies->accessName());
         self::assertStringContainsString('httponly', strtolower($access));
         self::assertStringContainsString('secure', strtolower($access));
         self::assertStringContainsString('samesite=strict', strtolower($access));
@@ -105,8 +104,8 @@ final class TwoFactorFlowTest extends ApiTestCase
 
         // The refresh and CSRF cookies arrive only now that the session is fully authenticated.
         $setCookies = $this->setCookieList();
-        self::assertNotNull($this->setCookieFor($setCookies, AuthCookies::REFRESH));
-        self::assertNotNull($this->setCookieFor($setCookies, AuthCookies::CSRF));
+        self::assertNotNull($this->setCookieFor($setCookies, $this->authCookies->refreshName()));
+        self::assertNotNull($this->setCookieFor($setCookies, $this->authCookies->csrfName()));
 
         // And the caller can now reach an ordinary authenticated endpoint.
         $this->json('GET', '/api/v1/auth/me');

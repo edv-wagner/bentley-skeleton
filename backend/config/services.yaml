@@ -4,7 +4,9 @@
 # Files in packages/ configure third-party bundles.
 
 parameters:
-    # Project identity. `make new-project NAME=...` rewrites these.
+    # Project identity. app.name is the issuer an authenticator app shows next to the TOTP
+    # code. app.cookie_prefix names the auth cookies (ADR-0059), so changing it signs
+    # everybody out once.
     app.name: 'bentley-skeleton'
     app.cookie_prefix: 'bentley'
 
@@ -128,6 +130,7 @@ services:
 
     App\Api\Security\AuthCookies:
         arguments:
+            $prefix: '%app.cookie_prefix%'
             $sameSite: '%env(COOKIE_SAMESITE)%'
 
     App\Shared\Infrastructure\Security\SodiumSecretBox:
