@@ -46,9 +46,11 @@ jobs:
         working-directory: backend
         run: composer audit --no-interaction
 
+      # High and critical advisories fail, except those accepted with an expiry date in
+      # .npm-audit-ignore — the same rule .trivyignore applies to Trivy (FD-36).
       - name: npm audit
         working-directory: frontend
-        run: npm ci && npm audit --audit-level=high
+        run: npm ci && node ../bin/npm-audit.mjs
 
   secrets:
     name: secret scan

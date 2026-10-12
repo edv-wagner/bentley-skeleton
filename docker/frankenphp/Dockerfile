@@ -89,6 +89,8 @@ ARG FRANKENPHP_VERSION
 # above, so what floats is transitive library code, never the server we run. When a float
 # breaks compilation the BUILD fails, which is loud and ships nothing — the failure mode we
 # want. Add a module here when Trivy names one; that is a one-line change.
+#
+# A module may be pinned instead when its newest release is the vulnerable one (ADR-0047).
 ARG GO_MODULE_UPGRADES="golang.org/x/crypto@latest google.golang.org/grpc@latest github.com/getkin/kin-openapi@latest"
 
 # Changing this re-runs the layer, so `@latest` actually re-resolves instead of being served
