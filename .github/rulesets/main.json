@@ -66,10 +66,6 @@
             "integration_id": 15368
           },
           {
-            "context": "grpc pin still needed",
-            "integration_id": 15368
-          },
-          {
             "context": "internal links resolve",
             "integration_id": 15368
           },
