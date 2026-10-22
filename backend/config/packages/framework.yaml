@@ -8,6 +8,21 @@ framework:
     #esi: true
     #fragments: true
 
+    # Production sits behind the shared Caddy ingress, so the peer of every request is the
+    # ingress (172.18.x), not the client. Trusting it is what makes getClientIp() return the
+    # real address the ingress writes into X-Forwarded-For: the rate limiter keys on it
+    # (otherwise every caller shares one bucket and one bad actor locks everyone out) and
+    # the audit and security_event rows record it.
+    #
+    # Named explicitly because Symfony's default reads SYMFONY_TRUSTED_PROXIES, and
+    # backend/.env has always carried TRUSTED_PROXIES — so until FD-113 the setting was read
+    # by nothing and every row recorded the ingress.
+    #
+    # Only X-Forwarded-For. Trusting X-Forwarded-Proto/-Port/-Host would change isSecure()
+    # and the generated URLs, which is its own change with its own risk.
+    trusted_proxies: '%env(default::TRUSTED_PROXIES)%'
+    trusted_headers: ['x-forwarded-for']
+
 # Production reads the secret from the mounted Docker secret rather than the environment.
 # An environment variable is visible in `docker inspect` and in /proc/<pid>/environ of every
 # child process, which is the exposure docs/SECURITY.md A05 chose Docker secrets to avoid
