@@ -94,9 +94,14 @@ services:
         limits: {cpus: "2", memory: 512M}
         reservations: {cpus: "0.25", memory: 256M}
     restart: unless-stopped
+    # journald, not json-file: json-file keeps the log per container, so every
+    # `bin/install prod` (which recreates the container) threw away the access log of
+    # everything before it. The host journal is persistent and survives that; `docker logs`
+    # still works, and retention is journald's (FD-113). Read old lines with
+    # `journalctl CONTAINER_NAME=<name>` or `journalctl -t <name>`.
     logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "5"}
+      driver: journald
+      options: {tag: "{{.Name}}"}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -191,9 +196,14 @@ services:
       resources:
         limits: {cpus: "2", memory: 1G}
     restart: unless-stopped
+    # journald, not json-file: json-file keeps the log per container, so every
+    # `bin/install prod` (which recreates the container) threw away the access log of
+    # everything before it. The host journal is persistent and survives that; `docker logs`
+    # still works, and retention is journald's (FD-113). Read old lines with
+    # `journalctl CONTAINER_NAME=<name>` or `journalctl -t <name>`.
     logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "5"}
+      driver: journald
+      options: {tag: "{{.Name}}"}
 
   redis:
     image: redis:8-alpine

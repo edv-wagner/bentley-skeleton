@@ -231,6 +231,22 @@ makes the read-only root filesystem possible. Every line carries the request id,
 appears in the `problem+json` error body the user saw and in the audit row. That is the thread
 to pull when someone reports a failure: ask for the request id.
 
+In production Docker hands those lines to the host's **journald** (`compose.prod.yaml`,
+FD-113), not to a per-container json file. That matters because `bin/install prod` recreates
+the app container: with json-file its log, including the access log, was gone after every
+deploy. The journal survives it:
+
+```bash
+docker logs bentley-app-1                      # current container only, as before
+journalctl -t bentley-app-1 --since 2026-10-21 # every container that carried the name
+journalctl -t bentley-app-1 -o cat | grep '"logger":"http.log.access'   # requests only
+```
+
+Retention is journald's (`journalctl --disk-usage`; default cap 10 % of the filesystem).
+The access log's `client_ip` is the real client: the app's Caddy trusts the ingress on the
+private compose network, and Symfony trusts `TRUSTED_PROXIES` for `X-Forwarded-For`, so
+`security_event.ip_address` and the rate limiter see the same address.
+
 Sentry is enabled in production with PII scrubbing. OpenTelemetry is compiled into the image
 only when built with `WITH_OTEL=1`, and is inert unless `OTEL_PHP_AUTOLOAD_ENABLED=true`.
 
@@ -316,7 +332,7 @@ never reports, and blocks every pull request.
 | Every request fails with `Unsupported Connection: ""` | `LOCK_DSN` is empty — a `${…}` in an env_file that compose resolved to nothing | `docker compose … exec app printenv LOCK_DSN`; `compose.prod.yaml` must set it |
 | `backend/.env` says one thing, the app does another | The container is not running on this file — an overlay from before ADR-0056, or no deploy since the edit | `docker compose … exec app printenv <KEY>`, then `bin/install prod` |
 | 503 from every endpoint | Database unreachable | `/health/ready` `database` check; then `docker compose logs db` |
-| Everyone rate-limited at once | `TRUSTED_PROXIES` wrong, so every client looks like the load balancer | Compare the IP in an audit row against the real client |
+| Everyone rate-limited at once | `TRUSTED_PROXIES` wrong, so every client looks like the load balancer | Compare the IP in an audit row against the real client; `security_event.ip_address` showing the ingress (`172.18.x`) for everyone is this |
 | Users logged out unexpectedly | Refresh-token reuse detection fired | `security_event` for `refresh_token_reuse` — concurrent refreshes, or a genuinely stolen token |
 | `permission denied for table security_event` | Something tried to UPDATE or DELETE an audit row | Working as designed (ADR-0012); find the caller |
 | Stale dependencies after a rebuild in dev | The anonymous `/app/vendor` volume was reused | `make down && make up` (the `up` target passes `--renew-anon-volumes`) |
