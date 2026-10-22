@@ -23,6 +23,23 @@ framework:
     trusted_proxies: '%env(default::TRUSTED_PROXIES)%'
     trusted_headers: ['x-forwarded-for']
 
+    # Requests whose Host is not on this list are refused with 400 before any controller runs,
+    # so a forged Host can never end up in a generated link or a cache key. Named explicitly
+    # for the same reason as TRUSTED_PROXIES: Symfony's default reads SYMFONY_TRUSTED_HOSTS,
+    # so until FD-114 backend/.env's TRUSTED_HOSTS was read by nothing.
+    #
+    # Loopback is always allowed. Every internal caller — the container healthchecks,
+    # bin/install, the deploy smoke, the operator's verify script — asks
+    # http://127.0.0.1/…, and production's TRUSTED_HOSTS names only the domain. Without these
+    # two entries the first deploy would mark the app unhealthy and abort. Allowing them costs
+    # nothing: the ingress forwards only the real domain, and "localhost" in a link helps no
+    # attacker.
+    #
+    # A comma-separated string, not a YAML list, so TRUSTED_HOSTS may itself be a list of
+    # patterns. Left empty, the trailing entry matches every host — Symfony's own default, and
+    # what bin/install refuses for production.
+    trusted_hosts: '^127\.0\.0\.1$,^localhost$,%env(default::TRUSTED_HOSTS)%'
+
 # Production reads the secret from the mounted Docker secret rather than the environment.
 # An environment variable is visible in `docker inspect` and in /proc/<pid>/environ of every
 # child process, which is the exposure docs/SECURITY.md A05 chose Docker secrets to avoid

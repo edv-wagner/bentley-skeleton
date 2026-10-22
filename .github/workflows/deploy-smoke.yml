@@ -146,6 +146,25 @@ jobs:
           [ "$hsts" = 'Strict-Transport-Security: max-age=300; includeSubDomains' ] \
             || { echo "::error::expected HSTS with the max-age from backend/.env, got: '${hsts}'"; exit 1; }
 
+      # TRUSTED_HOSTS is the rehearsal's single domain (see above). A foreign Host must be refused
+      # in the production image too, and the real one must still get through (FD-114). Loopback
+      # is not asserted here: every other step and the healthcheck already depend on it.
+      - name: Only the configured host reaches the application
+        run: |
+          set -euo pipefail
+          out="$(docker compose -f compose.yaml -f compose.prod.yaml exec -T app php -r '
+            foreach (["evil.example", "rehearsal.invalid"] as $host) {
+              $ctx = stream_context_create(["http" => ["ignore_errors" => true, "header" => "Host: ".$host]]);
+              @file_get_contents("http://127.0.0.1:80/api/v1/auth/me", false, $ctx);
+              echo $host, " ", explode(" ", $http_response_header[0] ?? "x none")[1], "\n";
+            }
+          ')"
+          echo "$out"
+          grep -qx "evil.example 400" <<<"$out" \
+            || { echo "::error::a foreign Host header must be refused with 400 (TRUSTED_HOSTS)"; exit 1; }
+          grep -qx "rehearsal.invalid 401" <<<"$out" \
+            || { echo "::error::the configured host must reach the application"; exit 1; }
+
       # Development serves the SPA from Vite on :5173, so the production image is the only place
       # this container ever serves the SPA itself — and it answered 404 on every Vue route for
       # months without anything noticing. A deep link has to reach index.html, and a missing

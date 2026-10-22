@@ -63,7 +63,9 @@ Caddy trusts private ranges for `client_ip`, reading the header strictly right t
   `X-Forwarded-Proto` flips `isSecure()` and the generated URLs. Worth its own change.
 - **Also start reading `TRUSTED_HOSTS` now.** It is unread for the same reason, but the
   container healthcheck asks `http://127.0.0.1/…`, and the server allows only the domain:
-  switching it on as is would make the app unhealthy on the next deploy. Separate ticket.
+  switching it on as is would make the app unhealthy on the next deploy. Done separately in
+  FD-114: `framework.yaml` reads it and always allows `127.0.0.1` and `localhost`, so the
+  internal callers keep working without each of them learning the domain.
 
 ## Reversal cost
 

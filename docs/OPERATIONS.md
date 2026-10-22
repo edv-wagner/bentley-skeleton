@@ -332,6 +332,7 @@ never reports, and blocks every pull request.
 | Every request fails with `Unsupported Connection: ""` | `LOCK_DSN` is empty — a `${…}` in an env_file that compose resolved to nothing | `docker compose … exec app printenv LOCK_DSN`; `compose.prod.yaml` must set it |
 | `backend/.env` says one thing, the app does another | The container is not running on this file — an overlay from before ADR-0056, or no deploy since the edit | `docker compose … exec app printenv <KEY>`, then `bin/install prod` |
 | 503 from every endpoint | Database unreachable | `/health/ready` `database` check; then `docker compose logs db` |
+| Every request answers 400 after a deploy, the healthcheck is fine | `TRUSTED_HOSTS` does not match the domain the ingress forwards (FD-114). Loopback is always allowed, so the container stays healthy while every real request is refused | `grep ^TRUSTED_HOSTS backend/.env` against the domain; the pattern is a regex, dots escaped |
 | Everyone rate-limited at once | `TRUSTED_PROXIES` wrong, so every client looks like the load balancer | Compare the IP in an audit row against the real client; `security_event.ip_address` showing the ingress (`172.18.x`) for everyone is this |
 | Users logged out unexpectedly | Refresh-token reuse detection fired | `security_event` for `refresh_token_reuse` — concurrent refreshes, or a genuinely stolen token |
 | `permission denied for table security_event` | Something tried to UPDATE or DELETE an audit row | Working as designed (ADR-0012); find the caller |

@@ -518,8 +518,11 @@ prod_check_config() {
     case "$(value CORS_ALLOW_ORIGIN)" in
         *localhost*) complaints+=("CORS_ALLOW_ORIGIN still matches localhost — set it to the real SPA origin") ;;
     esac
-    [ "$(value TRUSTED_HOSTS)" = '^.*$' ] \
-        && complaints+=("TRUSTED_HOSTS still matches everything — tighten it to the real host")
+    # Empty is as open as the catch-all: framework.yaml then appends an empty pattern, which
+    # matches every host (FD-114).
+    case "$(value TRUSTED_HOSTS)" in
+        ''|'^.*$') complaints+=("TRUSTED_HOSTS still matches everything — tighten it to the real host") ;;
+    esac
     case "$(value DEFAULT_URI)" in
         ''|http://localhost*|https://localhost*) complaints+=("DEFAULT_URI still points at localhost — links in generated documents will be wrong") ;;
     esac
