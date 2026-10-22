@@ -108,8 +108,9 @@ What follows from that:
 |---|---|---|
 | Before anything else | Every template key is present; the three secret slots are empty | Refuses |
 | After pinning the image, **before anything is replaced** | A throwaway container of the new image (`compose run`) resolves every variable the configuration names (`lint:container --resolve-env-vars`) | Refuses, **even with `--yes`** |
-| Same moment, same container | It reads the configuration exactly as the application boots it: HSTS on, `CORS_ALLOW_ORIGIN` and `DEFAULT_URI` not on localhost, `TRUSTED_HOSTS` not open, `LOCK_DSN` set | Refuses; the running deployment is untouched |
+| Same moment, same container | It reads the configuration exactly as the application boots it: HSTS on, `CORS_ALLOW_ORIGIN` and `DEFAULT_URI` not on localhost, `TRUSTED_HOSTS` not open (an empty entry counts), `LOCK_DSN` set | Refuses; the running deployment is untouched |
 | After `compose up` | The same reading, from the running container | Refuses — this is the proof, not the gate |
+| After `compose up`, once ready | Asks the running application on loopback with a forced `Host` header: the host of `DEFAULT_URI` must not get 400, a made-up name must get 400 (`TRUSTED_HOSTS`, FD-114) | Refuses; the new container is already live, so fix the value and run `bin/install prod` again |
 
 `--yes` turns each refusal into a warning, except the one about resolving variables. That one
 cannot be waved through: `compose up` replaces the `app` container *before* `migrate` runs, so
@@ -220,6 +221,13 @@ Files in `docker/secrets/`, never committed (`.gitignore` covers them).
 | `/health/live` | Is the process wedged? Checks **nothing** else — see below |
 | `/health/ready` | Should this replica receive traffic? Database, cache, migration state |
 | `/metrics` | Prometheus. IP-restricted |
+
+`/metrics` is also checked against `TRUSTED_HOSTS` (FD-114). Only `127.0.0.1` and `localhost` are
+always allowed, so a scraper that reaches the container by its compose service name sends
+`Host: app` and gets 400, although its address is in `METRICS_ALLOWED_CIDRS`. Either the scraper
+sends the public domain as its `Host`, or its name goes into the pattern:
+`TRUSTED_HOSTS='^bentley\.example\.com$,^app$'`. The same goes for an ingress health check that
+sends the upstream address as `Host`.
 
 **Liveness must not check dependencies.** If it did, a brief database blip would make the
 orchestrator conclude every container was broken and restart the whole fleet, turning a
@@ -332,7 +340,7 @@ never reports, and blocks every pull request.
 | Every request fails with `Unsupported Connection: ""` | `LOCK_DSN` is empty — a `${…}` in an env_file that compose resolved to nothing | `docker compose … exec app printenv LOCK_DSN`; `compose.prod.yaml` must set it |
 | `backend/.env` says one thing, the app does another | The container is not running on this file — an overlay from before ADR-0056, or no deploy since the edit | `docker compose … exec app printenv <KEY>`, then `bin/install prod` |
 | 503 from every endpoint | Database unreachable | `/health/ready` `database` check; then `docker compose logs db` |
-| Every request answers 400 after a deploy, the healthcheck is fine | `TRUSTED_HOSTS` does not match the domain the ingress forwards (FD-114). Loopback is always allowed, so the container stays healthy while every real request is refused | `grep ^TRUSTED_HOSTS backend/.env` against the domain; the pattern is a regex, dots escaped |
+| Every request answers 400, the healthcheck is fine | `TRUSTED_HOSTS` does not match the host the ingress forwards (FD-114). Loopback is always allowed, so the container stays healthy while every real request is refused. `bin/install prod` asks for this after the deploy; it can happen after an edit made without a deploy, or for a caller that is not the ingress (a `/metrics` scraper sends `Host: app`) | `docker compose -f compose.yaml -f compose.prod.yaml exec app printenv TRUSTED_HOSTS` against the domain — the container, not `backend/.env`, which says nothing until `bin/install prod` has run. The pattern is a regex, dots escaped, no empty entry, and the name a scraper uses belongs in it |
 | Everyone rate-limited at once | `TRUSTED_PROXIES` wrong, so every client looks like the load balancer | Compare the IP in an audit row against the real client; `security_event.ip_address` showing the ingress (`172.18.x`) for everyone is this |
 | Users logged out unexpectedly | Refresh-token reuse detection fired | `security_event` for `refresh_token_reuse` — concurrent refreshes, or a genuinely stolen token |
 | `permission denied for table security_event` | Something tried to UPDATE or DELETE an audit row | Working as designed (ADR-0012); find the caller |

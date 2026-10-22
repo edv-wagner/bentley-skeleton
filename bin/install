@@ -519,9 +519,12 @@ prod_check_config() {
         *localhost*) complaints+=("CORS_ALLOW_ORIGIN still matches localhost — set it to the real SPA origin") ;;
     esac
     # Empty is as open as the catch-all: framework.yaml then appends an empty pattern, which
-    # matches every host (FD-114).
+    # matches every host (FD-114). So is an empty ENTRY — a comma at either end, or two in a row —
+    # which the kernel compiles to the same empty pattern. Text can only catch the spellings
+    # listed here; prod_check_trusted_hosts asks the running application, after the deploy.
     case "$(value TRUSTED_HOSTS)" in
         ''|'^.*$') complaints+=("TRUSTED_HOSTS still matches everything — tighten it to the real host") ;;
+        ,*|*,|*,,*) complaints+=("TRUSTED_HOSTS has an empty entry (a comma at either end, or two in a row) — an empty pattern matches every host") ;;
     esac
     case "$(value DEFAULT_URI)" in
         ''|http://localhost*|https://localhost*) complaints+=("DEFAULT_URI still points at localhost — links in generated documents will be wrong") ;;
@@ -535,6 +538,43 @@ prod_check_config() {
     [ "$(value IMAGE_DOTENV)" = present ] \
         && note "this image still carries its own .env (built before ADR-0056); keys missing from backend/.env fall back to it"
     [ ${#complaints[@]} -gt 0 ] || ok "the application sees the production configuration"
+}
+
+# TRUSTED_HOSTS was read by nothing until FD-114, so the first deploy after it is the first time
+# the value is enforced — and loopback is always allowed, so the container healthcheck and
+# /health/ready stay green however the pattern is spelled. prod_check_config can only compare
+# text. This asks the running application the two questions that matter, on loopback with a
+# forced Host header: does the host of DEFAULT_URI (the public URL the operator names) get
+# through, and is a name nobody owns refused? The second also catches what no text comparison
+# can ('.*', '^.+$', a stray comma). /health/live because it needs no dependency.
+prod_check_trusted_hosts() {
+    local answers public foreign complaints=()
+
+    answers="$(compose exec -T app php -r '
+        $status = static function (string $host): string {
+            $ctx = stream_context_create(["http" => ["ignore_errors" => true, "header" => "Host: ".$host]]);
+            @file_get_contents("http://127.0.0.1:80/health/live", false, $ctx);
+            return explode(" ", $http_response_header[0] ?? "x none")[1] ?? "none";
+        };
+        $public = parse_url((string) getenv("DEFAULT_URI"), PHP_URL_HOST);
+        printf("public=%s\n", is_string($public) && "" !== $public ? $status($public) : "skipped");
+        printf("foreign=%s\n", $status("trusted-hosts-probe.invalid"));
+    ' 2>/dev/null || true)"
+    public="$(sed -n 's/^public=//p' <<<"$answers")"
+    foreign="$(sed -n 's/^foreign=//p' <<<"$answers")"
+
+    if [ -z "$foreign" ]; then
+        note "the application did not answer the TRUSTED_HOSTS probe; not checked"
+        return 0
+    fi
+    [ "$public" != 400 ] \
+        || complaints+=("TRUSTED_HOSTS refuses the host of DEFAULT_URI: every real request would get 400, and the healthcheck cannot show it because loopback is always allowed")
+    [ "$foreign" = 400 ] \
+        || complaints+=("TRUSTED_HOSTS lets a name nobody owns through (HTTP $foreign instead of 400): the Host check is off")
+
+    refuse_unless_yes "The running application does not apply TRUSTED_HOSTS as intended (its new container is already live):" \
+        ${complaints[@]+"${complaints[@]}"}
+    [ ${#complaints[@]} -gt 0 ] || ok "TRUSTED_HOSTS: the public host gets through, a name nobody owns is refused"
 }
 
 install_prod() {
@@ -624,6 +664,8 @@ install_prod() {
     ready="$(wait_for_ready)" || die "/health/ready never reported ready." \
         "docker compose -f compose.yaml -f compose.prod.yaml logs --tail=50 app" "${ready:-}"
     ok "readiness: database, cache and migrations all up"
+
+    prod_check_trusted_hosts
 
     # ADR-0045 read back from the running system rather than assumed. A production database
     # that answers 'disposable' would let the e2e suite and the fixtures wipe it.

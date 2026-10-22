@@ -68,6 +68,25 @@ final class TrustedHostsTest extends ApiTestCase
         self::assertResponseIsSuccessful();
     }
 
+    public function testTheLoopbackNamesAreAnchoredToo(): void
+    {
+        // framework.yaml appends `^127\.0\.0\.1$` and `^localhost$` itself, so the anchoring
+        // test above, which exercises the pattern from .env.test, does not cover them. Unanchored
+        // they would trust `localhost.evil.example`, and anyone can register such a name.
+        // (A name that merely ends in the address, like `evil.127.0.0.1`, cannot be sent through the
+        // test client: BrowserKit rejects it as a malformed URI before the request is built.)
+        foreach ([
+            'localhost.evil.example',
+            'evil-localhost',
+            '127.0.0.1.evil.example',
+            '127.0.0.12',
+        ] as $host) {
+            $this->json('GET', '/health/live', headers: ['HTTP_HOST' => $host]);
+
+            self::assertResponseStatusCodeSame(400, \sprintf('Host "%s" must be refused.', $host));
+        }
+    }
+
     public function testAHealthProbeWithAForeignHostIsRefusedToo(): void
     {
         // Loopback is allowed by name, not because health endpoints are exempt.

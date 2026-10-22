@@ -127,6 +127,7 @@ jobs:
           }
           expect app DEFAULT_URI 'https://rehearsal.invalid'
           expect app CORS_ALLOW_ORIGIN '^https://rehearsal\.invalid$'
+          expect app TRUSTED_HOSTS '^rehearsal\.invalid$'
           expect app SECURITY_HSTS_ENABLED 1
           expect app SECURITY_HSTS_MAX_AGE 300
           # Set by compose.prod.yaml itself, because compose would resolve the template's
@@ -152,6 +153,10 @@ jobs:
       - name: Only the configured host reaches the application
         run: |
           set -euo pipefail
+          # The installer asks the running application the same two questions after the deploy;
+          # without its confirmation a refactor could drop that check and nothing would notice.
+          grep -q 'TRUSTED_HOSTS: the public host gets through' install.log \
+            || { echo "::error::bin/install did not verify TRUSTED_HOSTS on the running application"; exit 1; }
           out="$(docker compose -f compose.yaml -f compose.prod.yaml exec -T app php -r '
             foreach (["evil.example", "rehearsal.invalid"] as $host) {
               $ctx = stream_context_create(["http" => ["ignore_errors" => true, "header" => "Host: ".$host]]);
