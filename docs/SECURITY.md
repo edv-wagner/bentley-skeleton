@@ -83,8 +83,10 @@ fetch, which is the failure this whole design exists to prevent.
 
 | Control | Test |
 |---|---|
-| Security headers on every response | Header snapshot test |
+| Security headers on every API response | Header snapshot test |
 | CSP `default-src 'none'` on API responses | Same |
+| Security headers on the SPA's static files, set by Caddy because they never pass through PHP (ADR-0061): CSP without `'unsafe-inline'`, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, COOP, and HSTS under the API's two settings. `Permissions-Policy` allows `camera=(self)` there, unlike the API's `camera=()` | deploy-smoke "The SPA carries its security headers" |
+| The SPA still works under that policy: no inline script, style or foreign origin | deploy-smoke "The SPA runs under its Content-Security-Policy" (`frontend/scripts/csp-smoke.mjs`) |
 | CORS allow-list, never `*`, credentials enabled | `config/packages/nelmio_cors.yaml` |
 | Production container: read-only rootfs, `cap_drop: ALL`, `no-new-privileges`, non-root | `compose.prod.yaml` |
 | Secrets as Docker secrets, not environment variables | Env leaks into `docker inspect`, crash dumps and child processes |

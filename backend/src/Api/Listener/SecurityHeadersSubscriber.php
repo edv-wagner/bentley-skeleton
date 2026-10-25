@@ -78,9 +78,10 @@ final readonly class SecurityHeadersSubscriber
             $headers->set('Strict-Transport-Security', \sprintf('max-age=%d; includeSubDomains', $this->hstsMaxAge));
         }
 
-        // A JSON API renders nothing, so the strictest possible policy applies. The SPA's own
-        // index.html gets a nonce-based policy from the web server, where the nonce can be
-        // generated per response.
+        // A JSON API renders nothing, so the strictest possible policy applies. The SPA's files
+        // never pass through PHP: the web server sets their headers, with a policy of its own
+        // and no nonce — see docker/frankenphp/Caddyfile. Those differ on purpose, for instance
+        // `camera=(self)` there against `camera=()` above, because only the SPA opens the camera.
         if ($this->isApiResponse($event)) {
             $headers->set(
                 'Content-Security-Policy',

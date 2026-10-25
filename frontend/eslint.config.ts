@@ -69,6 +69,15 @@ export default defineConfigWithVueTs(
   },
 
   {
+    // Node scripts that report on stdout (scripts/csp-smoke.mjs), where console IS the output.
+    name: 'app/scripts',
+    files: ['scripts/**/*.mjs'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+
+  {
     // The vendored design-system primitives (ADR-0022).
     //
     // shadcn-vue names them Button.vue, Card.vue, Table.vue — single words, which

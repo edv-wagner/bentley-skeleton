@@ -200,6 +200,77 @@ jobs:
           grep -qx "/api/doc.json 404 other" <<<"$out" \
             || { echo "::error::the production image serves the OpenAPI description (ADR-0054)"; exit 1; }
 
+      # The SPA never passes through PHP, so SecurityHeadersSubscriber does not cover it: its
+      # headers come from the Caddyfile (FD-69, ADR-0061). Asserted on the page, a deep link, the
+      # theme script and a bundle, because the Caddyfile applies them in one block and a later
+      # edit could easily move a file out of it. In the PHP below, \x27 is a single quote: the
+      # program sits inside single quotes.
+      - name: The SPA carries its security headers
+        run: |
+          set -euo pipefail
+          out="$(docker compose -f compose.yaml -f compose.prod.yaml exec -T app php -r '
+            $get = function (string $path): array {
+              $ctx = stream_context_create(["http" => ["ignore_errors" => true]]);
+              $body = (string) @file_get_contents("http://127.0.0.1:80".$path, false, $ctx);
+              $headers = [];
+              foreach ($http_response_header ?? [] as $line) {
+                if (str_contains($line, ":")) { [$k, $v] = explode(":", $line, 2); $headers[strtolower($k)] = trim($v); }
+              }
+              return [$body, $headers];
+            };
+            [$index] = $get("/");
+            preg_match("#/assets/[^\"]+\.js#", $index, $asset);
+            [, $api] = $get("/api/v1/auth/me");
+            $hsts = $api["strict-transport-security"] ?? "";
+            $fail = [];
+            if ($hsts !== "max-age=300; includeSubDomains") { $fail[] = "the API sends HSTS ".var_export($hsts, true); }
+            foreach (["/", "/login", "/theme-init.js", $asset[0] ?? "/assets/none.js"] as $path) {
+              [, $h] = $get($path);
+              $csp = $h["content-security-policy"] ?? "";
+              foreach (["default-src \x27self\x27", "script-src \x27self\x27 \x27wasm-unsafe-eval\x27", "worker-src \x27self\x27", "frame-ancestors \x27none\x27"] as $needle) {
+                if (!str_contains($csp, $needle)) { $fail[] = "$path: CSP lacks $needle"; }
+              }
+              if (str_contains($csp, "unsafe-inline")) { $fail[] = "$path: CSP allows unsafe-inline"; }
+              foreach (["x-content-type-options" => "nosniff", "x-frame-options" => "DENY",
+                        "referrer-policy" => "strict-origin-when-cross-origin",
+                        "cross-origin-opener-policy" => "same-origin"] as $name => $want) {
+                if (($h[$name] ?? "") !== $want) { $fail[] = "$path: $name is ".var_export($h[$name] ?? null, true); }
+              }
+              // camera=(self) and not camera=() as on the API: the capture screens open the camera.
+              if (!str_contains($h["permissions-policy"] ?? "", "camera=(self)")) { $fail[] = "$path: Permissions-Policy lacks camera=(self)"; }
+              // The same value as the API sends, from the same two settings.
+              if (($h["strict-transport-security"] ?? "") !== $hsts) { $fail[] = "$path: HSTS differs from the API"; }
+              echo $path, " ok\n";
+            }
+            foreach ($fail as $f) { echo "FAIL ", $f, "\n"; }
+            exit($fail === [] ? 0 : 1);
+          ')" || { echo "$out"; echo "::error::the SPA is missing security headers (docker/frankenphp/Caddyfile)"; exit 1; }
+          echo "$out"
+
+      # A header assertion proves the policy is sent; this proves the application still works
+      # under it. A blocked script does not fail any build, it silently stops a feature. The
+      # Playwright e2e suite cannot show it: it runs against Vite, which sends no policy.
+      #
+      # The container publishes no port and TRUSTED_HOSTS refuses any other Host, so the browser
+      # is pointed at the container's own address under the configured name.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: The SPA runs under its Content-Security-Policy
+        run: |
+          set -euo pipefail
+          id="$(docker compose -f compose.yaml -f compose.prod.yaml ps -q app)"
+          ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$id" | awk '{print $1}')"
+          [ -n "$ip" ] || { echo "::error::the app container has no network address"; exit 1; }
+          cd frontend
+          npm ci
+          npx playwright install --with-deps chromium
+          CSP_BASE_URL=http://rehearsal.invalid CSP_RESOLVE="rehearsal.invalid=${ip}:80" \
+            node scripts/csp-smoke.mjs
+
       # ignore_errors, because an unmarked database answers 404 BY DESIGN — that is the whole
       # point of the endpoint (a caller reading only the status code must also refuse). Without
       # it file_get_contents returns false on a 404 and the body is empty, which fails this

@@ -54,6 +54,36 @@
 	}
 
 	handle {
+		# The SPA's security headers. Static files never reach PHP, so SecurityHeadersSubscriber
+		# does not see them and these are set here instead (FD-69, ADR-0061). They are not the
+		# API's headers copied over: the API sends `camera=()` and `default-src 'none'`, while the
+		# SPA opens the camera and runs scripts.
+		#
+		# script-src has no 'unsafe-inline': the theme script is a file (public/theme-init.js).
+		# 'wasm-unsafe-eval' and worker-src are for the live barcode scan, zbar compiled to
+		# WebAssembly in a Web Worker (ADR-0057). img-src has blob: for the photo preview. The
+		# policy loads nothing from another origin, so connect-src and the rest stay on 'self'.
+		# style-src has no 'unsafe-inline' either: measured with menus, dialogs and every route
+		# open, nothing in the SPA needs it (styles come from the bundle's stylesheet, and the
+		# UI library positions elements through the CSSOM, which a policy does not block).
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+			X-Content-Type-Options nosniff
+			X-Frame-Options DENY
+			Referrer-Policy strict-origin-when-cross-origin
+			Permissions-Policy "accelerometer=(), autoplay=(), camera=(self), display-capture=(), encrypted-media=(), fullscreen=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), usb=(), xr-spatial-tracking=()"
+			Cross-Origin-Opener-Policy same-origin
+		}
+
+		# HSTS follows the same two settings as the API, so a deployment has one switch. Off
+		# unless SECURITY_HSTS_ENABLED is set in the container's environment, as it is in
+		# production through the env_file; in development it is not, and http://localhost must
+		# not be pinned to https. Caddy reads the value as text, so it has to be 1 (what
+		# bin/install and .env.example write); `true`, `on` and `yes` work too. Anything else
+		# leaves the SPA without HSTS while PHP might still send it — deploy-smoke compares the two.
+		@hsts expression `"{$SECURITY_HSTS_ENABLED:0}" in ["1", "true", "on", "yes"]`
+		header @hsts Strict-Transport-Security "max-age={$SECURITY_HSTS_MAX_AGE:31536000}; includeSubDomains"
+
 		# The SPA is a static bundle with hashed filenames — safe to cache hard. Everything
 		# else is not, above all index.html, or clients pin themselves to an old build.
 		@immutable path /assets/*
