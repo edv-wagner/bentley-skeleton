@@ -99,13 +99,14 @@ jobs:
 
       # compose reports `node` as healthy without a healthcheck, and the readiness check above
       # only covers the API on :8080. The container runs `npm ci && npm run dev` itself, so
-      # Vite answers only after the install, which takes seconds to minutes. Starting the suite
-      # earlier fails every SPA test at its first page.goto (FD-139).
+      # Vite answers only after the install, which takes about a minute on a cold volume.
+      # Starting the suite earlier is the likely cause of every SPA test failing at its first
+      # page.goto (FD-139); if it fails here instead, the node log below shows why.
       - name: Wait for the SPA
         run: |
-          for i in $(seq 1 60); do
-            if curl -fsS --max-time 5 -o /dev/null http://localhost:5173/sign-in; then
-              echo "SPA answered after attempt $i"
+          while [ "$SECONDS" -lt 180 ]; do
+            if curl -fsS --connect-timeout 2 --max-time 3 -o /dev/null http://localhost:5173/sign-in; then
+              echo "SPA answered after ${SECONDS}s"
               exit 0
             fi
             sleep 3
