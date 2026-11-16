@@ -23,10 +23,7 @@ jobs:
     # Fail open: skip only on an explicit "docs only". If scope itself fails, its output is
     # empty and the job runs; a skipped required check would count as passed (ADR-0052).
     if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
-    # Pinned on purpose (FD-139): the suite was green on ubuntu-24.04 and fails on the 26.04
-    # that ubuntu-latest now resolves to (the SPA on :5173 is not reachable). The cause is
-    # not established; the permanent fix removes this pin.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -98,6 +95,23 @@ jobs:
           done
           echo "::error::/health/ready never came up"
           docker compose logs --tail=50 app
+          exit 1
+
+      # compose reports `node` as healthy without a healthcheck, and the readiness check above
+      # only covers the API on :8080. The container runs `npm ci && npm run dev` itself, so
+      # Vite answers only after the install, which takes seconds to minutes. Starting the suite
+      # earlier fails every SPA test at its first page.goto (FD-139).
+      - name: Wait for the SPA
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 -o /dev/null http://localhost:5173/sign-in; then
+              echo "SPA answered after attempt $i"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::The SPA never answered on :5173"
+          docker compose logs --tail=100 node
           exit 1
 
       # The other half of ADR-0054: production answers 404 (deploy-smoke), the dev stack still
