@@ -266,9 +266,13 @@ def check_script_prepped(prepped: str, depth: int) -> None:
 # --------------------------------------------------------------------------------------
 
 SECRET_RE = re.compile(
-    r"(^|/)(\.ssh|\.hermes|\.config/bentley-backup|\.config/gh|docker/secrets)(/|$)"
+    r"(^|/)(\.ssh|\.hermes|\.config/bentley-backup|\.config/gh|docker/secrets|run/secrets)(/|$)"
     r"|(^|/)\.git-credentials$|(^|/)proc/[^/]+/environ$"
 )
+RISKY_NAMES = {"ssh", "scp", "sftp", "rsync", "sshfs", "sshpass", "autossh", "mosh", "ssh-copy-id",
+               "sudo", "doas", "pkexec", "su"}
+# State that has to survive from one simple command to the next inside one hook call.
+STATE: dict = {"branch_unsure": False, "export_env": {}}
 ENV_OK = {".env.example", ".env.sample", ".env.dist", ".env.template"}
 SECRET_EXEMPT = {"ls", "test", "[", "[[", "stat", "touch", "make"}
 GIT_SECRET_EXEMPT = {"check-ignore", "ls-files", "status", "rm"}
@@ -277,7 +281,30 @@ KEYWORDS = {"if", "then", "else", "elif", "fi", "while", "until", "do", "done", 
             "case", "esac", "{", "}", "!", "time", "function", "coproc", "in"}
 
 
+def brace_variants(word: str, limit: int = 64) -> list[str]:
+    """Crude one-pass brace expansion, so that `cat .env{,}` is seen as `.env`."""
+    out = [word]
+    for _ in range(4):
+        nxt: list[str] = []
+        changed = False
+        for w in out:
+            m = re.search(r"\{([^{}]*,[^{}]*)\}", w)
+            if m and len(nxt) < limit:
+                changed = True
+                nxt.extend(w[:m.start()] + alt + w[m.end():] for alt in m.group(1).split(","))
+            else:
+                nxt.append(w)
+        out = nxt
+        if not changed:
+            break
+    return out
+
+
 def is_secret(word: str) -> bool:
+    if re.search(r"\s", word):
+        return False  # prose (a commit message, a grep pattern with spaces), not a path
+    if "{" in word and "," in word:
+        return any(is_secret(v) for v in brace_variants(word) if v != word)
     for cand in {word, word.split("=", 1)[-1]}:
         base = cand.rstrip("/").rsplit("/", 1)[-1]
         if base == ".env" or (base.startswith(".env.") and base not in ENV_OK):
@@ -327,6 +354,7 @@ def current_branch() -> str:
 
 def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, str] | None = None) -> None:
     assigns = dict(assigns or {})
+    via_xargs = False
     while w:
         m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$", w[0], re.S)
         if m:
@@ -340,8 +368,22 @@ def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, st
         return
     name0 = w[0].rsplit("/", 1)[-1]
     sub0 = git_subcommand(w) if name0 == "git" else ""
+    if name0 in ("cd", "pushd", "popd"):
+        STATE["branch_unsure"] = True  # a later `git push` may now run in another checkout
     if not (name0 in SECRET_EXEMPT or (name0 == "git" and sub0 in GIT_SECRET_EXEMPT)):
-        for x in raw:
+        scan = list(raw)
+        if name0 in ("grep", "egrep", "fgrep", "rg", "ag"):
+            # the search pattern is text, not a path: `grep -rn docker/secrets docs/` is fine
+            start = scan.index(w[0]) + 1 if w[0] in scan else 1
+            explicit = [k for k in range(start, len(scan) - 1) if scan[k] in ("-e", "--regexp")]
+            if explicit:
+                del scan[explicit[0] + 1]
+            else:
+                for k in range(start, len(scan)):
+                    if not scan[k].startswith("-"):
+                        del scan[k]
+                        break
+        for x in scan:
             if is_secret(x):
                 block(f"'{x}' is a secret location; do not read it through the shell "
                       "(use backend/.env.example, or ask Sebastian)")
@@ -391,14 +433,20 @@ def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, st
         if name == "export":
             if len(w) == 1 or w[1] == "-p":
                 block("'export' without assignments dumps the environment (secrets)")
+            for y in w[1:]:
+                if "=" in y and not y.startswith("-"):
+                    k, v = y.split("=", 1)
+                    STATE["export_env"][k] = v
             return
         if name == "set":
             if len(w) == 1:
                 block("bare 'set' dumps shell variables and the environment (secrets)")
             return
-        if name in ("declare", "typeset"):
-            if len(w) == 2 and w[1] in ("-x", "-p", "-xp", "-px"):
-                block(f"'{name} {w[1]}' dumps the environment (secrets)")
+        if name in ("declare", "typeset", "readonly", "compgen"):
+            names = [y for y in w[1:] if not y.startswith("-")]
+            if len(w) == 1 or (not names and name != "compgen") or (name == "compgen" and "-e" in w[1:]) \
+                    or any(y.startswith("-") and "p" in y for y in w[1:]):
+                block(f"'{name}' without variable names dumps the environment and shell variables (secrets)")
             return
         if name == "command":
             if len(w) > 1 and w[1] in ("-v", "-V"):
@@ -417,7 +465,23 @@ def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, st
         elif name == "busybox":
             w = w[1:]
         elif name in ("chrt", "taskset"):
-            w = drop_opts(w, "-c")[1:]
+            rest = drop_opts(w, "-c --cpu-list")
+            consumed = w[1:len(w) - len(rest)]
+            has_list = any(y in ("-c", "--cpu-list") for y in consumed)
+            w = rest if (name == "taskset" and has_list) else rest[1:]
+        elif name in ("script", "parallel", "nsenter", "chroot", "runuser", "setpriv", "systemd-run", "strace",
+                      "ltrace", "unshare", "firejail", "proot", "faketime"):
+            for y in w[1:]:
+                if y.rsplit("/", 1)[-1] in RISKY_NAMES:
+                    block(f"'{y.rsplit('/', 1)[-1]}' behind '{name}' is not allowed for agents; ask Sebastian to run it")
+            for k, y in enumerate(w):
+                if name == "script" and re.fullmatch(r"-[a-zA-Z]*c", y) and k + 1 < len(w):
+                    check_script(w[k + 1], depth + 1)
+            return
+        elif name in ("curl", "wget"):
+            if any(re.match(r"^(sftp|scp|ssh)://", y) for y in w[1:]):
+                block(f"'{name}' to an sftp/scp/ssh URL is a remote copy; ask Sebastian to run it")
+            return
         elif name == "timeout":
             w = drop_opts(w, "-s -k --signal --kill-after")[1:]
         elif name == "flock":
@@ -430,6 +494,7 @@ def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, st
             check_script(" ".join(drop_opts(w, "-n --interval -w")), depth + 1)
             return
         elif name == "xargs":
+            via_xargs = True
             w = drop_opts(w, "-I -n -P -L -s -d -E -a -R -S -l -i -e --max-args --max-procs "
                              "--max-lines --delimiter --eof --arg-file --replace")
         elif name == "eval":
@@ -456,7 +521,7 @@ def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, st
             check_gh(w)
             return
         elif name in ("docker", "podman", "nerdctl", "docker-compose"):
-            check_docker(w, assigns)
+            check_docker(w, assigns, via_xargs)
             return
         elif name == "make":
             check_make(w, assigns)
@@ -520,8 +585,11 @@ def git_subcommand(w: list[str]) -> str:
 def check_git(w: list[str]) -> None:
     i = 1
     sub = ""
+    other_checkout = False
     while i < len(w):
         x = w[i]
+        if x in ("-C", "--git-dir", "--work-tree"):
+            other_checkout = True
         if x in ("-c", "--config-env"):
             val = (w[i + 1] if i + 1 < len(w) else "").lower()
             if val.startswith(("alias.", "core.hookspath")):
@@ -537,7 +605,9 @@ def check_git(w: list[str]) -> None:
             break
     a = w[i:]
     if sub == "push":
-        git_push(a)
+        git_push(a, other_checkout)
+    elif sub in ("switch", "checkout", "branch", "reset", "merge", "rebase", "pull", "worktree", "stash", "cherry-pick"):
+        STATE["branch_unsure"] = True  # the branch a later `git push` publishes is no longer the one git reports now
     elif sub == "commit":
         git_commit(a)
     elif sub == "tag":
@@ -547,13 +617,22 @@ def check_git(w: list[str]) -> None:
             if re.match(r"^refs/(tags/|heads/(main|master)$|remotes/[^/]+/(main|master)$)", x):
                 block(f"git {sub} on '{x}' would move a tag or main behind the guards; use a normal commit and a PR")
     elif sub == "config":
-        reading = any(x in ("--get", "--get-all", "--get-regexp", "--list", "-l") for x in a)
+        reading = any(x in ("--get", "--get-all", "--get-regexp", "--list", "-l") for x in a) \
+            or len([x for x in a if not x.startswith("-")]) == 1  # `git config key` only reads
         for x in a:
             if x.lower().startswith(("alias.", "core.hookspath")) and not reading:
                 block(f"setting '{x}' in git config can disable hooks or smuggle forbidden git commands")
 
 
-def git_push(a: list[str]) -> None:
+def push_branch(other_checkout: bool) -> str:
+    """The branch a bare `git push` / `push origin HEAD` would publish; blocks when it cannot be known."""
+    if other_checkout or STATE["branch_unsure"]:
+        block("which branch this push publishes cannot be told (an earlier command in this line, or -C/--git-dir, "
+              "changed the checkout); name the branch explicitly: git push -u origin <your-branch>")
+    return current_branch()
+
+
+def git_push(a: list[str], other_checkout: bool = False) -> None:
     pos: list[str] = []
     has_repo = False  # with --repo the remote is named by the option, so every positional is a refspec
     k = 0
@@ -585,10 +664,13 @@ def git_push(a: list[str]) -> None:
         if x.startswith("--"):
             pass
         elif re.fullmatch(r"-[a-zA-Z]+", x):
-            if "f" in x:
-                block("force-pushing (-f) is not allowed; push a new commit or ask Sebastian")
-            if "d" in x:
-                block("deleting remote refs (-d) is not allowed; ask Sebastian")
+            for ch in x[1:]:
+                if ch == "o":  # -oVALUE: the rest is a push option
+                    break
+                if ch == "f":
+                    block("force-pushing (-f) is not allowed; push a new commit or ask Sebastian")
+                if ch == "d":
+                    block("deleting remote refs (-d) is not allowed; ask Sebastian")
         elif x.startswith("-"):
             pass
         else:
@@ -608,12 +690,14 @@ def git_push(a: list[str]) -> None:
         dst = dst or src
         if src.startswith("refs/tags/") or dst.startswith("refs/tags/"):
             block("pushing tags is not allowed; tags are created by the release workflow")
+        if re.fullmatch(r"v\d+(\.\d+)*([-+.][\w.]+)?", src) or re.fullmatch(r"v\d+(\.\d+)*([-+.][\w.]+)?", dst):
+            block("that refspec looks like a version tag; pushing tags is not allowed (tags are created by the release workflow)")
         dst = dst.removeprefix("refs/heads/")
         if dst == "HEAD":
-            dst = current_branch()
+            dst = push_branch(other_checkout)
         if dst in ("main", "master"):
             block(f"pushing to {dst} is not allowed; push a feature branch and open a PR")
-    if not refspecs and current_branch() in ("main", "master"):
+    if not refspecs and push_branch(other_checkout) in ("main", "master"):
         block("you are on main; 'git push' would update it. Switch to a feature branch (git switch -c ...) and push that")
 
 
@@ -675,6 +759,14 @@ GH_API_BLOCKED = re.compile(
 )
 
 
+_REPO = r"repos/[^/]+/[^/]+"
+GH_API_WRITE_OK = re.compile(
+    rf"^{_REPO}/(issues|pulls)/\d+(/(comments|reviews|requested_reviewers))?/?$"
+    rf"|^{_REPO}/(issues|pulls)/comments/\d+/?$"
+    rf"|^{_REPO}/pulls/\d+/(comments|reviews/\d+(/(events|comments|dismissals))?)(/\d+)?/?$"
+)
+
+
 def check_gh(w: list[str]) -> None:
     i = 1
     groups: list[str] = []
@@ -690,7 +782,8 @@ def check_gh(w: list[str]) -> None:
     g1 = groups[0] if groups else ""
     g2 = groups[1] if len(groups) > 1 else ""
     a = w[1:]
-    for k, x in enumerate(a):
+    label_writer = (g1 in ("pr", "issue") and g2 in ("create", "edit", "new")) or g1 == "label"
+    for k, x in enumerate(a if label_writer else []):
         v = ""
         if x in ("--add-label", "--label", "-l"):
             v = a[k + 1] if k + 1 < len(a) else ""
@@ -700,6 +793,8 @@ def check_gh(w: list[str]) -> None:
             v = x[2:]
         if "release:" in v.lower() or "release%3a" in v.lower():
             block("the release label decides the version bump on merge and is set by Sebastian only; leave it off")
+    if g1 == "label" and g2 in ("create", "clone") and any("release:" in x.lower() for x in a):
+        block("creating release:* labels is Sebastian's; leave it to him")
     if g1 == "release":
         block("gh release is not allowed; releases are cut by the release-tag workflow")
     if g1 == "repo":
@@ -758,12 +853,17 @@ def check_gh_api(a: list[str]) -> None:
     is_write = method in ("POST", "PUT", "PATCH", "DELETE") or (method == "" and has_fields)
     if not is_write:
         return
-    ep = endpoint.lower()
-    if ep == "graphql" and "mutation" in fields.lower():
-        block("gh api graphql mutations are not allowed")
-    if GH_API_BLOCKED.search(ep):
-        block(f"gh api write ({method or 'POST'}) against '{endpoint}' is not allowed (rulesets, branch protection, "
-              "secrets, hooks, releases, refs, merges, labels are Sebastian's); reads (-X GET) are fine")
+    ep = endpoint.lower().lstrip("/")
+    if ep == "graphql":
+        if "mutation" in fields.lower():
+            block("gh api graphql mutations are not allowed")
+        return  # a graphql query is a POST but only reads
+    if "release:" in fields.lower():
+        block("the release label is set by Sebastian only; leave it off")
+    if GH_API_BLOCKED.search(ep) or not GH_API_WRITE_OK.match(ep):
+        block(f"gh api write ({method or 'POST'}) against '{endpoint}' is not allowed: writes are limited to issue/PR "
+              "comments, reviews and edits (rulesets, branch protection, secrets, hooks, releases, refs, merges, labels, "
+              "repo settings are Sebastian's); reads (-X GET or no fields) are fine")
 
 
 # ---- docker / compose / make ----------------------------------------------------------
@@ -782,12 +882,27 @@ def default_project() -> str:
 
 
 def project_is_default(project: str | None, assigns: dict[str, str]) -> bool:
-    eff = project or assigns.get("COMPOSE_PROJECT_NAME") or os.environ.get("COMPOSE_PROJECT_NAME") or ""
+    eff = (project or assigns.get("COMPOSE_PROJECT_NAME") or STATE["export_env"].get("COMPOSE_PROJECT_NAME")
+           or os.environ.get("COMPOSE_PROJECT_NAME") or "")
     return eff in ("", default_project())
 
 
-def check_docker(w: list[str], assigns: dict[str, str]) -> None:
+def check_docker(w: list[str], assigns: dict[str, str], via_xargs: bool = False) -> None:
     words = w[1:]
+    for k, x in enumerate(words):  # docker exec app sh -c '<script>': the script runs in the container, but may print secrets
+        if x.rsplit("/", 1)[-1] in SHELLS and k + 2 < len(words) + 1:
+            m = [j for j in range(k + 1, len(words)) if re.fullmatch(r"-[a-zA-Z]*c", words[j])]
+            if m and m[0] + 1 < len(words):
+                check_script(words[m[0] + 1], 1)
+    if "inspect" in words:
+        fmt = [words[j + 1] for j, x in enumerate(words[:-1]) if x in ("-f", "--format")] + \
+              [x.split("=", 1)[1] for x in words if x.startswith("--format=")]
+        if not fmt or any(re.search(r"\.Config|Env", f) for f in fmt):
+            block("docker inspect prints a container's environment (secrets); use --format with the field you need")
+    if "config" in words and "compose" in words and not any(
+            x in ("-q", "--quiet", "--services", "--images", "--profiles", "--volumes", "--hash", "--no-interpolate")
+            for x in words):
+        block("docker compose config prints the resolved environment (secrets); use -q or --services")
     if "prune" in words:
         idx = words.index("prune")
         if any(x in ("system", "volume", "image", "container", "builder", "buildx", "network") for x in words[:idx]):
@@ -796,8 +911,11 @@ def check_docker(w: list[str], assigns: dict[str, str]) -> None:
         block("dumping a container's environment prints secrets")
     for k, x in enumerate(words[:-1]):
         if x == "volume" and words[k + 1] in ("rm", "remove"):
-            if any(y.startswith("frische_") for y in words[k + 2:]):
-                block("docker volume rm on a frische_* volume destroys the default dev stack's data; ask Sebastian")
+            names = [y for y in words[k + 2:] if not y.startswith("-")]
+            prefix = default_project() + "_"
+            if via_xargs or not names or any(MARK in y or "$" in y or y.startswith(prefix) for y in names):
+                block(f"docker volume rm on {prefix}* volumes (or on a list that cannot be inspected) destroys the default "
+                      "dev stack's data; name your own project's volumes literally, or ask Sebastian")
     compose: list[str] | None = None
     if w[0].rsplit("/", 1)[-1] == "docker-compose":
         compose = words

@@ -140,6 +140,28 @@ allow("npm ci", "npx vitest run", "npm --prefix frontend run lint", "curl -s htt
       "bash --version", "printf '%s\\n' hi", "cat <<'EOF'\nssh host\nsudo rm\nEOF", "for f in a b; do echo $f; done",
       "if true; then echo ok; fi", "ls -la; pwd", "git commit -m \"$(cat <<'EOF'\nfix: do not use ssh or sudo\n\nit's fine (really)\nEOF\n)\"")
 
+# ---- review round 1 additions ---------------------------------------------------------------
+block("git switch main && git push", "git checkout main && git push origin HEAD", "git switch main; git merge fd-1/x; git push",
+      "cd /tmp/other && git push", "git -C /tmp/other push", "git push origin v1.2.3", "git push origin v2.0.0-rc1")
+allow("git switch -c fd-1/x && git push -u origin fd-1/x", "git push -ofoo origin fd-1/x", "git push -u origin fd-1/x && git status")
+allow('git commit -m "docs: back up ~/.config/bentley-backup"', 'gh pr create --title x --body "moves docker/secrets/ handling"',
+      'grep -rn "docker/secrets" docs/', "grep -rn .ssh docs", "grep -n '.env' .gitignore", "grep -e docker/secrets docs/OPERATIONS.md",
+      "echo 'see docker/secrets/ for the files'")
+block("grep -e foo backend/.env", "cat .env{,}", "cat ~/{.ssh,x}/id_rsa", "docker compose exec php cat /run/secrets/db_pw",
+      "docker compose exec php sh -c 'env | sort'", "docker inspect x", "docker compose config", "docker inspect -f '{{.Config.Env}}' x")
+allow("docker inspect --format '{{.State.Health.Status}}' x", "docker compose config -q", "docker compose config --services")
+block("taskset -c 0 ssh host", "taskset 0x1 ssh host", "script -qc 'ssh host' /dev/null", "parallel ssh ::: a b", "nsenter -t 1 ssh host",
+      "curl -T f sftp://host/x", "chrt 10 ssh host")
+allow("taskset -c 0 make check", "taskset 0x1 make check")
+block("docker volume rm $(docker volume ls -q)", "docker volume ls -q | xargs docker volume rm", "docker volume rm")
+block("gh api -X DELETE repos/o/r", "gh api -X PATCH repos/o/r -f default_branch=x", "gh api -X PUT repos/o/r/actions/permissions",
+      "gh api repos/o/r -f description=x", "gh api repos/o/r/issues/5 -X PATCH -f 'labels[]=release:minor'")
+allow("gh api -X PATCH repos/o/r/pulls/5 -f state=closed", "gh api graphql -f query='query { viewer { login } }'",
+      "gh api repos/o/r/pulls/5/comments -f body=hi -F in_reply_to=3", "gh pr list --label release:minor", "gh pr list -l release:minor")
+block("declare", "typeset", "declare -p", "readonly -p", "compgen -e", "gh label create release:minor")
+allow("declare -a x", "git config core.hooksPath", "git config --get alias.p", "export COMPOSE_PROJECT_NAME=bentley-x && make down",
+      "export FOO=1 && make check")
+
 # ---- guard_edit -------------------------------------------------------------------------------
 PHP, TS, WF, PW, PU = "/r/backend/tests/FooTest.php", "/r/frontend/e2e/a.spec.ts", "/r/.github/workflows/ci.yml", \
     "/r/frontend/playwright.config.ts", "/r/backend/phpunit.dist.xml"
@@ -173,6 +195,18 @@ E("MultiEdit", {"file_path": TS, "edits": [{"old_string": "a", "new_string": "b"
 E("Write", {"file_path": "/nonexistent-dir/ok.ts", "content": "export const a = 1;"}, "allow", "Write ordinary new file")
 E("Write", {"file_path": "/nonexistent-dir/phpstan.neon", "content": "parameters:\n  level: max"}, "allow", "Write phpstan.neon without baseline")
 E("Read", {"file_path": PHP}, "allow", "non-edit tool is ignored")
+
+E("Edit", {"file_path": "/r/frontend/playwright.config.ts", "old_string": "retries: process.env.CI ? 1 : 0,", "new_string": "retries: process.env.CI ? 5 : 0,"}, "block", "Edit real playwright retries line 1 -> 5")
+E("Edit", {"file_path": "/r/frontend/playwright.config.ts", "old_string": "retries: process.env.CI ? 1 : 0,\n  workers: 1,", "new_string": "retries: process.env.CI ? 1 : 0,\n  workers: 2,"}, "allow", "Edit playwright, retries line unchanged")
+for pat, path in [("// eslint-disable-next-line no-console", TS), ("// @ts-ignore", TS), ("// @ts-expect-error", TS),
+                  ("/** @codeCoverageIgnore */", PHP), ("/** @SuppressWarnings(PHPMD.TooManyMethods) */", PHP)]:
+    E("Edit", {"file_path": path, "old_string": "// body", "new_string": pat}, "block", f"Edit adds {pat}")
+E("Edit", {"file_path": "/r/backend/phpstan.neon", "old_string": "level: max", "new_string": "level: 5"}, "block", "Edit lowers the PHPStan level")
+E("Edit", {"file_path": "/r/backend/phpstan.neon", "old_string": "level: 5", "new_string": "level: max"}, "allow", "Edit raises the PHPStan level")
+E("Edit", {"file_path": "/r/backend/phpstan.neon", "old_string": "parameters:", "new_string": "parameters:\n    ignoreErrors:\n        - '#x#'"}, "block", "Edit adds ignoreErrors")
+E("Edit", {"file_path": "/r/backend/deptrac.yaml", "old_string": "deptrac:", "new_string": "deptrac:\n  skip_violations: {}"}, "block", "Edit adds deptrac skip_violations")
+E("Edit", {"file_path": WF, "old_string": "timeout-minutes: 15", "new_string": "timeout-minutes: 45"}, "block", "Edit bumps timeout-minutes in a workflow")
+E("Edit", {"file_path": WF, "old_string": "name: ci", "new_string": "name: ci2"}, "allow", "Edit workflow name only")
 
 # ---- check_edited ----------------------------------------------------------------------------
 POSTCASES: list[tuple[str, str, str, str]] = []  # (label, filename, content, expect)
