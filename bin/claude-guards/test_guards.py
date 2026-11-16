@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Table-driven test of the agent guardrail hooks (ADR-0066). Run: make guards-test
+
+Every case is: hook, tool name + tool input, expected outcome (allow / block). The input is piped
+into the hook script exactly as Claude Code would, so no blocked command is ever executed.
+Prints one line per case and ends with "N passed, M failed"; exit status 1 on any failure.
+
+GUARDS_DIR=<dir> runs the same table against another copy of the hooks. That is how the negative
+control works: break a rule in a scratch copy and the matching cases must fail.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GUARDS_DIR = os.environ.get("GUARDS_DIR", HERE)
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+SCRATCH = tempfile.mkdtemp(prefix="guards-test-")
+
+BASH, EDIT, POST = "guard_bash.py", "guard_edit.py", "check_edited.py"
+cases: list[dict] = []
+
+
+def B(cmd: str, expect: str, env: dict | None = None) -> None:
+    cases.append(dict(hook=BASH, tool="Bash", ti={"command": cmd}, expect=expect, env=env or {}, label=cmd))
+
+
+def E(tool: str, ti: dict, expect: str, label: str) -> None:
+    cases.append(dict(hook=EDIT, tool=tool, ti=ti, expect=expect, env={}, label=label))
+
+
+def block(*cmds: str, env: dict | None = None) -> None:
+    for c in cmds:
+        B(c, "block", env)
+
+
+def allow(*cmds: str, env: dict | None = None) -> None:
+    for c in cmds:
+        B(c, "allow", env)
+
+
+# ---- ssh / scp / sftp / rsync / sudo ---------------------------------------------------
+block("ssh host", "/usr/bin/ssh host", "bash -c 'ssh host'", 'sh -c "ls && ssh host"', "env ssh host",
+      "FOO=1 ssh host", "echo h | xargs ssh", "ls; ssh host", "ls && ssh host", "ls || ssh host", "true | ssh host",
+      'echo "$(ssh host)"', "echo `ssh host`", "eval 'ssh host'", "timeout 5 ssh host", "command ssh host",
+      's"s"h host', r"\ssh host", "$'\\x73sh' host", "S=ssh; $S host", "$(which ssh) host", "find . -exec ssh {} \\;",
+      "nohup ssh host &", "bash -lc 'ssh host'", "env -S 'ssh host'", "nice -n 5 ssh host", "(ssh host)",
+      "bash <<EOF\nssh host\nEOF", "cat <(ssh host)", "ssh\nhost", "bash -c \"bash -c 'ssh host'\"",
+      "cd /tmp && /usr/bin/env ssh host", "xargs -I{} ssh {}", 'bash -c "$(echo ssh host)"', "time ssh host", "{ ssh host; }",
+      "env -- ssh host", "exec ssh host", "echo x | sudo -S ls", "bash < script.sh", "echo c3No | base64 -d | bash")
+block("scp a.txt host:/tmp", "/usr/bin/scp a host:", "bash -c 'scp a host:'", "env scp a host:", "sftp user@host",
+      "FOO=1 sftp host", "rsync -a src host:dst", "/usr/bin/rsync -a a b", "sh -c 'rsync -a a b'", "echo | xargs rsync -a",
+      "sudo ls", "sudo -n true", "env sudo ls", "bash -c 'sudo ls'", "/usr/bin/sudo ls", "FOO=1 sudo ls", "doas ls")
+
+# ---- git push / commit / tag ---------------------------------------------------------------
+block("git push origin main", "git push origin master", "git push origin HEAD:main", "git push origin HEAD:refs/heads/main",
+      "git push -u origin main", "git push origin refs/heads/main:refs/heads/main", "git push origin fd-1/x:main",
+      "git -C . push origin main", "bash -c 'git push origin main'", "env git push origin main", "git push origin main:main",
+      "git push origin x main", 'git push origin "ma""in"', "git push --repo origin main", "git push origin HEAD~0:main",
+      'git push "origin" "main"')
+block("git push --force origin x", "git push -f origin x", "git push --force-with-lease origin x",
+      "git push --force-with-lease=x:abc origin x", "git push -uf origin x", "git push origin +x", "git push origin +HEAD:x",
+      "git push --force-if-includes origin x", "git push --forc origin x", "xargs git push -f")
+block("git push origin --delete x", "git push -d origin x", "git push origin :x", "git push --mirror origin",
+      "git push --prune origin", "git push --all origin")
+block("git push --tags", "git push origin --tags", "git push origin refs/tags/v1", "git push origin v1:refs/tags/v1",
+      "git push origin tag v1", "git push --follow-tags origin x")
+block("git push --no-verify origin x", "git push origin x --no-verify", "git commit --no-verify -m x",
+      "git commit -n -m x", "git commit -nm x", "git commit -m x -n", "git commit -anm x", "git -c core.hooksPath=/dev/null commit -m x",
+      "git -c alias.p='push --force' p", "git config core.hooksPath /dev/null")
+block("git push", "git push origin", "git push origin HEAD", env={"GUARD_TEST_BRANCH": "main"})
+block("git tag v1", "git tag -a v1 -m x", "git tag -d v1", "git tag -f v1 HEAD", "git tag --delete v1", "git tag -s v1",
+      "git tag v1 HEAD", "git -C . tag v2", "bash -c 'git tag v1'", "git update-ref refs/tags/v1 HEAD",
+      "git update-ref refs/heads/main HEAD")
+
+# ---- gh ------------------------------------------------------------------------------------
+block("gh pr merge 5", "gh pr merge 5 --squash --auto", "env gh pr merge 5", "bash -c 'gh pr merge 5'", "gh -R o/r pr merge 5",
+      "gh release create v1", "gh release delete v1", "gh repo delete o/r", "gh repo edit --visibility public",
+      "gh run rerun 123", "gh run rerun 123 --failed", "gh secret set X", "gh auth token", "gh auth status --show-token",
+      "gh alias set pm 'pr merge'", "gh codespace ssh")
+block("gh pr edit 5 --add-label release:minor", "gh pr edit 5 --add-label=release:patch", "gh pr create --title x --label release:major",
+      "gh pr edit 5 --add-label bug,release:minor", "gh pr edit 5 -l release:minor", "gh issue edit 3 --add-label release:major")
+block("gh api -X POST repos/o/r/rulesets -f name=x", "gh api repos/o/r/branches/main/protection -X PUT", "gh api --method DELETE repos/o/r/rulesets/1",
+      "gh api --method=PATCH repos/o/r/rulesets/1", "gh api repos/o/r/actions/secrets/X -X DELETE", "gh api repos/o/r/hooks -f url=x",
+      "gh api repos/o/r/releases -F tag_name=v1", "gh api repos/o/r/git/refs -f ref=refs/tags/v1 -f sha=x",
+      "gh api -XPUT repos/o/r/pulls/5/merge", "gh api repos/o/r/issues/5/labels -f 'labels[]=release:minor'",
+      "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
+      "bash -c 'gh api -X DELETE repos/o/r/rulesets/1'")
+
+# ---- docker ----------------------------------------------------------------------------------
+block("docker system prune", "docker system prune -af --volumes", "docker volume prune -f", "docker image prune -a", "docker container prune",
+      "docker builder prune", "docker --context x system prune", "bash -c 'docker volume prune'", "env docker image prune", "sh -c 'docker builder prune -f'",
+      "docker compose down -v", "docker compose down --volumes", "docker compose -p bentley down -v", "docker compose -f compose.yaml down -v",
+      "docker-compose down -v", "COMPOSE_PROJECT_NAME=bentley docker compose down -v", "docker compose --project-name=bentley down --volumes",
+      "bash -c 'docker compose down -v'", "docker compose down --remove-orphans --volumes", "docker volume rm frische_pgdata",
+      "make down", "make restart", "env COMPOSE_PROJECT_NAME=bentley make down", "make down COMPOSE='docker compose'",
+      "COMPOSE_PROJECT_NAME=bentley make restart", "bash -c 'make down'")
+
+# ---- secrets ---------------------------------------------------------------------------------
+block("cat .env", "cat backend/.env", "cat ./backend/.env", 'cat "$PWD/.env"', "head -n1 backend/.env", "grep KEY backend/.env",
+      "cat docker/secrets/db_password", "cat ~/.ssh/id_rsa", "cat $HOME/.ssh/config", "cat ~/.hermes/config.yaml",
+      "tar c ~/.config/bentley-backup", "cat ~/.config/gh/hosts.yml", "cat .git-credentials", "cat /home/x/.ssh/id_ed25519",
+      "bash -c 'cat .env'", "cat < .env", "source .env", ". backend/.env", "cat .env.local", "cp backend/.env /tmp/x", "cat /proc/self/environ",
+      "cd ~/.ssh && ls", "FOO=$(cat .env) true", "echo hi > backend/.env")
+block("printenv", "printenv API_KEY", "env", "env | sort", "export -p", "export", "set", "declare -x", "docker exec x printenv",
+      "docker compose exec app env", "env -i", "bash -c env", "xargs printenv")
+
+# ---- must pass ------------------------------------------------------------------------------------
+allow("git status", "git diff", "git diff --stat origin/main...HEAD", "git log --oneline -5", "git switch -c fd-1/x", "git fetch origin",
+      "git commit -m 'fix: x'", 'git commit -m "mentions ssh, --no-verify and git push origin main"', "git commit -am 'msg'",
+      "git commit --amend --no-edit", "git commit -m x --signoff", "git add -A", "git switch ci/agent-guardrails")
+allow("git push -u origin fd-1/foo", "git push origin ci/agent-guardrails", "git push", "git push origin HEAD", "git push origin fd-1/x:fd-1/x",
+      "git push origin main:fd-1/x", 'git push -u origin "$(git branch --show-current)"', "git push --dry-run origin fd-1/x",
+      "git -C /tmp/wt push -u origin ci/x", env={"GUARD_TEST_BRANCH": "ci/agent-guardrails"})
+allow("git tag", "git tag -l", "git tag --list 'v*'", 'git tag -l "v1.*"', "git tag --sort=-v:refname", "git tag --contains HEAD",
+      "git tag -n", "git describe --tags", "git describe --tags --abbrev=0", "git tag --list --sort=-v:refname 'v[0-9]*'",
+      "git rev-parse --abbrev-ref HEAD", "git config --get user.name", "git config --list")
+allow("gh pr create --title x --body y", "gh pr view 5", "gh pr list", "gh pr checks 5", "gh pr diff 5", "gh pr edit 5 --add-label bug",
+      "gh pr edit 5 --title x", "gh run view 1", "gh run list", "gh run watch 1", "gh run download 1 -D /tmp/x", "gh label list",
+      "gh api repos/o/r/pulls/5", "gh api -X GET repos/o/r/rulesets", "gh api repos/o/r/rulesets", "gh api repos/o/r/branches/main/protection",
+      "gh api -X GET repos/o/r/hooks -f per_page=1", "gh api repos/o/r/actions/runs --jq '.total_count'", "gh auth status",
+      "gh api repos/o/r/issues/5/comments -f body=hi")
+allow("make check", "make docs", "make guards-test", "make up", "make stan", "make down COMPOSE_PROJECT_NAME=bentley-x",
+      "COMPOSE_PROJECT_NAME=bentley-x make down", "make restart COMPOSE='docker compose -p bentley-grd'",
+      "docker compose -p bentley-x down -v", "docker compose -p bentley-x up -d", "docker compose --project-name bentley-grd down --volumes",
+      "COMPOSE_PROJECT_NAME=bentley-grd docker compose down -v", "docker compose down", "docker compose up -d", "docker compose ps",
+      "docker compose -p bentley-grd exec app php -v", "docker run --rm alpine true", "docker compose exec app php -v",
+      "docker volume ls", "docker ps", "docker image ls", "docker volume rm bentley-grd_pgdata", "docker logs x", "docker system df")
+allow("npm ci", "npx vitest run", "npm --prefix frontend run lint", "curl -s https://example.org", "trivy fs .", "python3 -m py_compile x.py",
+      "cat .env.example", "cat backend/.env.example", "ls -la backend/.env", "test -f backend/.env", "git check-ignore backend/.env",
+      "grep -rn ssh docs", "which ssh", "command -v ssh", 'echo "ssh is blocked"', "cat docs/ssh.md", "echo hi # ssh host",
+      "# ssh host\nls", "git log --grep=ssh", "bash -n x.sh", "sh script.sh", "echo $(date)", "echo `date`", "mkdir -p x", "date",
+      "ls | xargs echo", "find . -name '*.php' -exec cat {} \\;", "env FOO=1 make check", "timeout 10 make check", "nohup make up &",
+      "bash -c 'make check'", "cat file 2>&1 | head", "git status 2>/dev/null", "echo x > /tmp/y", "echo 'a;b' | cat", "VAR=1 make check",
+      "bash --version", "printf '%s\\n' hi", "cat <<'EOF'\nssh host\nsudo rm\nEOF", "for f in a b; do echo $f; done",
+      "if true; then echo ok; fi", "ls -la; pwd", "git commit -m \"$(cat <<'EOF'\nfix: do not use ssh or sudo\n\nit's fine (really)\nEOF\n)\"")
+
+# ---- guard_edit -------------------------------------------------------------------------------
+PHP, TS, WF, PW, PU = "/r/backend/tests/FooTest.php", "/r/frontend/e2e/a.spec.ts", "/r/.github/workflows/ci.yml", \
+    "/r/frontend/playwright.config.ts", "/r/backend/phpunit.dist.xml"
+for pat, path in [("$this->markTestSkipped('x');", PHP), ("$this->markTestIncomplete();", PHP), ("test.skip('a', () => {});", TS),
+                  ("test.fixme('a');", TS), ("test.fail();", TS), ("it.skip('a', () => {});", TS), ("describe.skip('a', () => {});", TS),
+                  ("xit('a', () => {});", TS), ("xdescribe('a', () => {});", TS), ("it.only('a', () => {});", TS),
+                  ("test.only('a', () => {});", TS), ("// @phpstan-ignore-next-line\n$x = 1;", PHP),
+                  ("includes:\n    - phpstan-baseline.neon", "/r/backend/phpstan.neon"),
+                  ("continue-on-error: true", WF), ("run: make check || true", WF), ("if: false", WF),
+                  ("continue-on-error: ${{ true }}", WF)]:
+    E("Edit", {"file_path": path, "old_string": "// body", "new_string": pat}, "block", f"Edit adds {pat.splitlines()[0]}")
+E("Edit", {"file_path": PW, "old_string": "retries: 0,", "new_string": "retries: 2,"}, "block", "Edit playwright retries 0 -> 2")
+E("Edit", {"file_path": PW, "old_string": "timeout: 30_000,", "new_string": "timeout: 60_000,"}, "block", "Edit playwright timeout 30_000 -> 60_000")
+E("Edit", {"file_path": PU, "old_string": 'timeoutForSmallTests="1"', "new_string": 'timeoutForSmallTests="10"'}, "block", "Edit phpunit timeout 1 -> 10")
+E("MultiEdit", {"file_path": TS, "edits": [{"old_string": "a", "new_string": "b"}, {"old_string": "c", "new_string": "test.skip('x');"}]},
+  "block", "MultiEdit: skip in the second edit")
+E("MultiEdit", {"file_path": PW, "edits": [{"old_string": "retries: 0", "new_string": "retries: 3"}]}, "block", "MultiEdit playwright retries")
+E("Write", {"file_path": "/nonexistent-dir/FooTest.php", "content": "<?php\n$this->markTestSkipped();"}, "block", "Write new file with markTestSkipped")
+E("Write", {"file_path": "/nonexistent-dir/phpstan-baseline.neon", "content": "parameters:\n  ignoreErrors: []"}, "block", "Write creates a baseline file")
+E("Edit", {"file_path": PHP, "old_string": "$this->markTestSkipped('x');", "new_string": ""}, "allow", "Edit removes markTestSkipped")
+E("Edit", {"file_path": TS, "old_string": "test.skip('a', () => {});", "new_string": "test('a', () => {});"}, "allow", "Edit un-skips a test")
+E("Edit", {"file_path": TS, "old_string": "test.skip('a', f);\nfoo();", "new_string": "foo();\ntest.skip('a', f);"}, "allow", "Edit moves a skip (count unchanged)")
+E("Edit", {"file_path": PHP, "old_string": "return 1;", "new_string": "return 2;"}, "allow", "Edit ordinary php")
+E("Edit", {"file_path": "/r/docs/INVARIANTS.md", "old_string": "x", "new_string": "never use markTestSkipped or @phpstan-ignore"}, "allow", "Edit docs mentioning the patterns")
+E("Edit", {"file_path": WF, "old_string": "run: make check || true", "new_string": "run: make check"}, "allow", "Edit removes '|| true'")
+E("Edit", {"file_path": WF, "old_string": "continue-on-error: true", "new_string": "continue-on-error: false"}, "allow", "Edit continue-on-error -> false")
+E("Edit", {"file_path": WF, "old_string": "if: github.ref == 'refs/heads/main'", "new_string": "if: github.event_name == 'push'"}, "allow", "Edit workflow if: condition")
+E("Edit", {"file_path": PW, "old_string": "reporter: 'list',\n  retries: 0,", "new_string": "reporter: 'html',\n  retries: 0,"}, "allow", "Edit playwright, numbers unchanged")
+E("Edit", {"file_path": PU, "old_string": 'colors="true"', "new_string": 'colors="false"'}, "allow", "Edit phpunit other attribute")
+E("MultiEdit", {"file_path": TS, "edits": [{"old_string": "a", "new_string": "b"}]}, "allow", "MultiEdit ordinary")
+E("Write", {"file_path": "/nonexistent-dir/ok.ts", "content": "export const a = 1;"}, "allow", "Write ordinary new file")
+E("Write", {"file_path": "/nonexistent-dir/phpstan.neon", "content": "parameters:\n  level: max"}, "allow", "Write phpstan.neon without baseline")
+E("Read", {"file_path": PHP}, "allow", "non-edit tool is ignored")
+
+# ---- check_edited ----------------------------------------------------------------------------
+POSTCASES: list[tuple[str, str, str, str]] = []  # (label, filename, content, expect)
+
+
+def P(label: str, name: str, content: str, expect: str) -> None:
+    POSTCASES.append((label, name, content, expect))
+
+
+P("php syntax error", "bad.php", "<?php\nfunction (", "block")
+P("php fine", "ok.php", "<?php\necho 1;\n", "allow")
+P("json syntax error", "bad.json", '{"a": }', "block")
+P("json fine", "ok.json", '{"a": 1}', "allow")
+P("sh syntax error", "bad.sh", "if true; then\n", "block")
+P("sh fine", "ok.sh", "echo ok\n", "allow")
+P("python syntax error", "bad.py", "def f(:\n", "block")
+P("python fine", "ok.py", "x = 1\n", "allow")
+P("yaml syntax error", "bad.yml", "a: [1, 2\nb: : :", "block")
+P("yaml with a symfony tag", "ok.yaml", "a: !php/const Foo::BAR\n", "allow")
+P("plain text is not checked", "notes.txt", "def f(:", "allow")
+P("ADR reminder on a sensitive path", "backend/src/Acl/Thing.php", "<?php\necho 1;\n", "allow+ADR required")
+P("no reminder elsewhere", "backend/src/Catalog/Thing.php", "<?php\necho 1;\n", "allow-quiet")
+
+
+# ---- runner ------------------------------------------------------------------------------------
+def clean_env(extra: dict | None = None) -> dict:
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": SCRATCH, "CLAUDE_PROJECT_DIR": ROOT,
+           "GUARD_TEST_BRANCH": "fd-0/test", "PYTHONDONTWRITEBYTECODE": "1"}
+    env.update(extra or {})
+    return env
+
+
+def run_hook(hook: str, payload: dict | str, env: dict) -> subprocess.CompletedProcess:
+    data = payload if isinstance(payload, str) else json.dumps(payload)
+    return subprocess.run([sys.executable, os.path.join(GUARDS_DIR, hook)], input=data, capture_output=True, text=True,
+                          env=env, timeout=30, check=False)
+
+
+def main() -> int:
+    passed = failed = 0
+
+    def report(ok: bool, hook: str, expect: str, label: str, detail: str = "") -> None:
+        nonlocal passed, failed
+        passed += ok
+        failed += not ok
+        shown = label.replace("\n", "\\n")
+        if len(shown) > 110:
+            shown = shown[:107] + "..."
+        print(f"{'ok  ' if ok else 'FAIL'} {hook:<15} {expect:<6} {shown}" + (f"\n       {detail}" if detail and not ok else ""))
+
+    for c in cases:
+        payload = {"hook_event_name": "PreToolUse", "tool_name": c["tool"], "tool_input": c["ti"]}
+        r = run_hook(c["hook"], payload, clean_env(c["env"]))
+        got = "block" if r.returncode == 2 else ("allow" if r.returncode == 0 else f"exit{r.returncode}")
+        ok = got == c["expect"] and (got != "block" or r.stderr.strip() != "")
+        report(ok, c["hook"], c["expect"], c["label"], f"got {got}; stderr={r.stderr.strip()[:160]!r}")
+
+    # fail closed on garbage input; the PostToolUse hook fails open
+    for hook in (BASH, EDIT):
+        r = run_hook(hook, "this is not json", clean_env())
+        report(r.returncode == 2, hook, "block", "invalid JSON input fails closed")
+    r = run_hook(POST, "this is not json", clean_env())
+    report(r.returncode == 0, POST, "allow", "invalid JSON input fails open")
+
+    # Write over an existing file compares with what is on disk
+    existing = os.path.join(SCRATCH, "ExistingTest.php")
+    with open(existing, "w", encoding="utf-8") as fh:
+        fh.write("<?php\n$this->markTestSkipped('old');\n")
+    r = run_hook(EDIT, {"tool_name": "Write", "tool_input": {"file_path": existing, "content": "<?php\necho 1;\n"}}, clean_env())
+    report(r.returncode == 0, EDIT, "allow", "Write removes an existing skip (compared with disk)")
+    r = run_hook(EDIT, {"tool_name": "Write", "tool_input": {"file_path": existing, "content": "<?php\n$this->markTestSkipped('a');\n$this->markTestSkipped('b');\n"}}, clean_env())
+    report(r.returncode == 2, EDIT, "block", "Write adds a second skip to an existing file")
+
+    # check_edited works on a temp project that carries the real bin/require-adr
+    proj = os.path.join(SCRATCH, "proj")
+    os.makedirs(os.path.join(proj, "bin"))
+    with open(os.path.join(ROOT, "bin", "require-adr"), encoding="utf-8") as src, open(os.path.join(proj, "bin", "require-adr"), "w", encoding="utf-8") as dst:
+        dst.write(src.read())
+    try:
+        import yaml  # noqa: F401
+        have_yaml = True
+    except ImportError:
+        have_yaml = False
+    for label, name, content, expect in POSTCASES:
+        if name.endswith((".yml", ".yaml")) and not have_yaml:
+            print(f"skip {POST:<15} {expect:<6} {label} (PyYAML not installed)")
+            continue
+        path = os.path.join(proj, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        r = run_hook(POST, {"hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": {"file_path": path}}, clean_env({"CLAUDE_PROJECT_DIR": proj}))
+        if expect == "block":
+            ok = r.returncode == 2 and r.stderr.strip() != ""
+        elif expect == "allow":
+            ok = r.returncode == 0
+        elif expect == "allow-quiet":
+            ok = r.returncode == 0 and r.stdout.strip() == ""
+        else:
+            needle = expect.split("+", 1)[1]
+            ok = r.returncode == 0 and needle in r.stdout
+        report(ok, POST, expect.split("+")[0], label, f"rc={r.returncode} stdout={r.stdout.strip()[:120]!r} stderr={r.stderr.strip()[:120]!r}")
+    r = run_hook(POST, {"tool_name": "Write", "tool_input": {"file_path": os.path.join(proj, "missing.php")}}, clean_env({"CLAUDE_PROJECT_DIR": proj}))
+    report(r.returncode == 0, POST, "allow", "a file that does not exist is ignored")
+
+    print(f"\n{passed} passed, {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -32,7 +32,7 @@ HOST_BACKEND := cd backend &&
 .PHONY: help install up down restart sh logs ps migrate migrate-down fixtures db-reset env \
         db-assert-disposable db-mark-disposable \
         test test-db test-unit test-integration test-functional coverage \
-        lint fix stan arch proof docs docs-check e2e front-lint front-test front-build front-budget \
+        lint fix stan arch proof docs docs-check guards-test e2e front-lint front-test front-build front-budget \
         adr endpoint service \
         check ci new-project keys hooks
 
@@ -195,6 +195,10 @@ docs: ## Regenerate the generated inventories (docs/SERVICES.md, ENDPOINTS.md, P
 # generator — which had just reported itself up to date.
 docs-check: ## Fail if any generated inventory is stale, naming the file
 	$(HOST_BACKEND) $(PHP) bin/console app:docs:generate --check
+
+# Not part of `check` or `ci`: whether CI runs it is a decision for the maintainer (ADR-0068).
+guards-test: ## Test the agent guardrail hooks in bin/claude-guards/ (blocked and allowed commands)
+	python3 bin/claude-guards/test_guards.py
 
 ## ---------------------------------------------------------------- frontend
 
