@@ -12,7 +12,7 @@ removal, or moving a line, therefore passes.
 
 Blocked, by file type:
   tests (*.php *.ts *.tsx *.js *.mjs *.cjs *.vue): markTestSkipped, markTestIncomplete, test.skip,
-        test.fixme, test.fail, it.skip, describe.skip, xit(, xdescribe(, .only(
+        test.fixme, test.fail, it.skip, describe.skip, xit(, xdescribe(, test.only, it.only, describe.only
   *.php: @phpstan-ignore          *.neon: a PHPStan baseline include (or a new *baseline*.neon)
   .github/workflows|actions *.yml: continue-on-error: true, '|| true', 'if: false'
   playwright.config.*, phpunit.dist.xml / phpunit.xml*: any change of a retries/timeout number
@@ -31,7 +31,10 @@ import sys
 CODE_EXT = (".php", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".vue", ".jsx")
 SKIP_RE = re.compile(
     r"markTestSkipped|markTestIncomplete|\btest\.skip|\btest\.fixme|\btest\.fail\b|\bit\.skip|\bdescribe\.skip"
-    r"|\bxit\(|\bxdescribe\(|\.only\("
+    r"|\bxit\(|\bxdescribe\("
+    # focused tests only: test.only, it.only, describe.only, test.describe.only, it.concurrent.only ...
+    # (a bare `.only(` also hits application code such as `list.only(1)`)
+    r"|\b(?:test|it|describe|suite)(?:\.\w+)*\.only\("
 )
 PHPSTAN_IGNORE_RE = re.compile(r"@phpstan-ignore")
 BASELINE_RE = re.compile(r"baseline", re.I)
@@ -78,7 +81,7 @@ def check_pair(path: str, old: str, new: str) -> str | None:
     base = norm.rsplit("/", 1)[-1]
     if norm.endswith(CODE_EXT):
         if count(SKIP_RE, new) > count(SKIP_RE, old):
-            return "introduces a skipped/focused test (markTestSkipped, test.skip, it.skip, .only(, xit(, ...)"
+            return "introduces a skipped/focused test (markTestSkipped, test.skip, it.skip, test.only, xit(, ...)"
         if norm.endswith(".php") and count(PHPSTAN_IGNORE_RE, new) > count(PHPSTAN_IGNORE_RE, old):
             return "introduces @phpstan-ignore"
         if count(SUPPRESS_RE, new) > count(SUPPRESS_RE, old):

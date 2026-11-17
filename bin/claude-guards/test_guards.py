@@ -62,7 +62,8 @@ block("git push origin main", "git push origin master", "git push origin HEAD:ma
       "git push -u origin main", "git push origin refs/heads/main:refs/heads/main", "git push origin fd-1/x:main",
       "git -C . push origin main", "bash -c 'git push origin main'", "env git push origin main", "git push origin main:main",
       "git push origin x main", 'git push origin "ma""in"', "git push --repo origin main", "git push origin HEAD~0:main",
-      'git push "origin" "main"')
+      'git push "origin" "main"', "git push origin HEAD:heads/main", "git push origin HEAD:heads/master", "git push origin heads/main",
+      "git push origin fd-1/x:refs/main", "git push origin HEAD:refs/heads/master", "git push origin x:heads/main")
 block("git push --force origin x", "git push -f origin x", "git push --force-with-lease origin x",
       "git push --force-with-lease=x:abc origin x", "git push -uf origin x", "git push origin +x", "git push origin +HEAD:x",
       "git push --force-if-includes origin x", "git push --forc origin x", "xargs git push -f")
@@ -207,6 +208,12 @@ E("Edit", {"file_path": "/r/backend/phpstan.neon", "old_string": "parameters:", 
 E("Edit", {"file_path": "/r/backend/deptrac.yaml", "old_string": "deptrac:", "new_string": "deptrac:\n  skip_violations: {}"}, "block", "Edit adds deptrac skip_violations")
 E("Edit", {"file_path": WF, "old_string": "timeout-minutes: 15", "new_string": "timeout-minutes: 45"}, "block", "Edit bumps timeout-minutes in a workflow")
 E("Edit", {"file_path": WF, "old_string": "name: ci", "new_string": "name: ci2"}, "allow", "Edit workflow name only")
+for pat in ("test.describe.only('a', () => {});", "it.concurrent.only('a', () => {});", "describe.only('a', () => {});",
+            "test.describe.serial.only('a', () => {});"):
+    E("Edit", {"file_path": TS, "old_string": "// body", "new_string": pat}, "block", f"Edit adds {pat.split('(')[0]}")
+for pat, path in (("const one = list.only(1);", "/r/frontend/src/util.ts"), ("const one = list.only(['a']);", "/r/frontend/src/App.vue"),
+                  ("$one = $collection->only(['a']);", PHP), ("const one = Item.only(1);", "/r/frontend/src/util.js")):
+    E("Edit", {"file_path": path, "old_string": "// body", "new_string": pat}, "allow", f"Edit adds application code {pat}")
 
 # ---- check_edited ----------------------------------------------------------------------------
 POSTCASES: list[tuple[str, str, str, str]] = []  # (label, filename, content, expect)
@@ -220,6 +227,13 @@ P("php syntax error", "bad.php", "<?php\nfunction (", "block")
 P("php fine", "ok.php", "<?php\necho 1;\n", "allow")
 P("json syntax error", "bad.json", '{"a": }', "block")
 P("json fine", "ok.json", '{"a": 1}', "allow")
+P("json with a trailing comma is still an error", "frontend/package.json", '{"a": 1,}', "block")
+P("json with a comment is still an error", "frontend/data.json", '{"a": 1 // x\n}', "block")
+P("tsconfig with comments and trailing commas", "frontend/tsconfig.app.json",
+  '{\n  // why\n  "a": "http://x/y", /* c */\n  "b": [1, 2,],\n}\n', "allow")
+P("tsconfig.json with a plain object", "frontend/tsconfig.json", '{"files": []}', "allow")
+P("tsconfig with a real syntax error", "frontend/tsconfig.node.json", '{"a": }', "block")
+P("vscode settings with a comment", ".vscode/settings.json", '{\n  // x\n  "a": 1,\n}\n', "allow")
 P("sh syntax error", "bad.sh", "if true; then\n", "block")
 P("sh fine", "ok.sh", "echo ok\n", "allow")
 P("python syntax error", "bad.py", "def f(:\n", "block")

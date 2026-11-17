@@ -692,7 +692,9 @@ def git_push(a: list[str], other_checkout: bool = False) -> None:
             block("pushing tags is not allowed; tags are created by the release workflow")
         if re.fullmatch(r"v\d+(\.\d+)*([-+.][\w.]+)?", src) or re.fullmatch(r"v\d+(\.\d+)*([-+.][\w.]+)?", dst):
             block("that refspec looks like a version tag; pushing tags is not allowed (tags are created by the release workflow)")
-        dst = dst.removeprefix("refs/heads/")
+        # git resolves a short ref against refs/, refs/heads/ ...: `heads/main` and `refs/heads/main` both
+        # name the branch main. Strip every spelling of that prefix before comparing.
+        dst = re.sub(r"^(refs/)?(heads/)?", "", dst)
         if dst == "HEAD":
             dst = push_branch(other_checkout)
         if dst in ("main", "master"):
