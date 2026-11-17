@@ -15,7 +15,8 @@ Blocked, by file type:
         test.fixme, test.fail, it.skip, describe.skip, xit(, xdescribe(, test.only, it.only, describe.only
   *.php: @phpstan-ignore          *.neon: a PHPStan baseline include (or a new *baseline*.neon)
   .github/workflows|actions *.yml: continue-on-error: true, '|| true', 'if: false'
-  playwright.config.*, phpunit.dist.xml / phpunit.xml*: any change of a retries/timeout number
+  playwright.config.*, vitest.config.*, vite.config.*, phpunit.dist.xml / phpunit.xml*: any change of a retries/timeout number
+  workflows: a raised or removed timeout-minutes (lowering or adding one is fine)
 
 A failing test is fixed by making it pass. Weakening one is Sebastian's decision, not yours.
 If a rule blocks you: report it, do not work around it.
@@ -45,7 +46,7 @@ WORKFLOW_RES = [
 ]
 # The whole value up to the next comma/semicolon/line end, so `retries: process.env.CI ? 1 : 0,` is compared too.
 NUMBER_RE = re.compile(
-    r"""(retries|[A-Za-z]*[Tt]imeout[A-Za-z]*)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^,;\n"']+)"""
+    r"""(retr(?:ies|y)|[A-Za-z]*[Tt]imeout[A-Za-z]*)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^,;\n"']+)"""
 )
 SUPPRESS_RE = re.compile(
     r"@SuppressWarnings\(\s*['\"]?PHPMD|eslint-disable|@ts-ignore|@ts-nocheck|@ts-expect-error|@codeCoverageIgnore"
@@ -53,7 +54,8 @@ SUPPRESS_RE = re.compile(
 )
 NEON_WEAKEN_RE = re.compile(r"ignoreErrors|reportUnmatchedIgnoredErrors:\s*false|treatPhpDocTypesAsCertain:\s*false")
 DEPTRAC_RE = re.compile(r"skip_violations|ignore_uncovered_internal_classes:\s*true")
-TIMEOUT_MIN_RE = re.compile(r"timeout-minutes:\s*\S+")
+TIMEOUT_MIN_RE = re.compile(r"timeout-minutes:\s*(\S+)")
+RUNS_ON_RE = re.compile(r"^\s*runs-on:", re.M)
 REASON = (
     "a failing test or check is fixed by making it pass; weakening it (skip, ignore, baseline, retry/timeout bump, "
     "continue-on-error) is Sebastian's decision. Report the failure instead"
@@ -74,6 +76,22 @@ def level_rank(text: str) -> int:
     if not m:
         return 99
     return 10 if m.group(1) == "max" else int(m.group(1)) if m.group(1).isdigit() else 0
+
+
+def timeout_minutes_weakened(old: str, new: str) -> bool:
+    """A workflow's timeout-minutes counts as weakened when a value is raised or one is dropped.
+
+    Lowering one, adding one (to a job or a new workflow) and deleting a whole job with its timeout are
+    fine. A value that is not a plain number (an expression) counts as weakened when it changes at all."""
+    o = [m.group(1) for m in TIMEOUT_MIN_RE.finditer(old)]
+    n = [m.group(1) for m in TIMEOUT_MIN_RE.finditer(new)]
+    if not o and not n:
+        return False
+    if not all(re.fullmatch(r"\d+", v) for v in o + n):
+        return sorted(o) != sorted(n)
+    if len(n) < len(o):
+        return count(RUNS_ON_RE, new) >= count(RUNS_ON_RE, old)  # a job that is still there lost its timeout
+    return any(b > a for a, b in zip(sorted(map(int, o)), sorted(map(int, n))))
 
 
 def check_pair(path: str, old: str, new: str) -> str | None:
@@ -101,9 +119,9 @@ def check_pair(path: str, old: str, new: str) -> str | None:
         for rx, label in WORKFLOW_RES:
             if count(rx, new) > count(rx, old):
                 return f"introduces {label} in a workflow"
-        if numbers(old, TIMEOUT_MIN_RE) != numbers(new, TIMEOUT_MIN_RE):
-            return "changes a timeout-minutes value in a workflow"
-    if re.match(r"^playwright\.config\.\w+$", base) or re.match(r"^phpunit(\.dist)?\.xml(\.dist)?$", base):
+        if timeout_minutes_weakened(old, new):
+            return "raises or removes a timeout-minutes value in a workflow"
+    if re.match(r"^(playwright|vitest|vite)\.config\.\w+$", base) or re.match(r"^phpunit(\.dist)?\.xml(\.dist)?$", base):
         if numbers(old) != numbers(new):
             return f"changes a retries/timeout number in {base}"
     return None
@@ -138,7 +156,7 @@ def main() -> int:
             pairs.append((str(ti.get("old_string") or ""), str(ti.get("new_string") or "")))
         else:
             return 0
-        if tool == "MultiEdit" and re.match(r"^(playwright\.config|phpunit)", path.rsplit("/", 1)[-1]):
+        if tool == "MultiEdit" and re.match(r"^(playwright\.config|vitest\.config|vite\.config|phpunit)", path.rsplit("/", 1)[-1]):
             # numbers are compared over the whole sequence of edits, not edit by edit
             pairs = [("\n".join(o for o, _ in pairs), "\n".join(n for _, n in pairs))]
         for old, new in pairs:

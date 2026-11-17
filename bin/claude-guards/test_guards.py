@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -159,6 +161,22 @@ block("gh api -X DELETE repos/o/r", "gh api -X PATCH repos/o/r -f default_branch
       "gh api repos/o/r -f description=x", "gh api repos/o/r/issues/5 -X PATCH -f 'labels[]=release:minor'")
 allow("gh api -X PATCH repos/o/r/pulls/5 -f state=closed", "gh api graphql -f query='query { viewer { login } }'",
       "gh api repos/o/r/pulls/5/comments -f body=hi -F in_reply_to=3", "gh pr list --label release:minor", "gh pr list -l release:minor")
+# review follow-up: .env.* false positives and parser gaps
+allow("cat backend/.env.test", "head -3 backend/.env.test", "cat docs/cookbook/.env.md", "cat docs/.env.rst", "git log --grep=.env",
+      "git log --grep .env --oneline", "git log --author=.env", "git log -S.env", "git log -S .env -- docs", "git grep .env",
+      'git grep ".env"', "git grep -n -e .env -e foo docs", "git -C . grep .env",
+      "case $x in a) echo 1;; esac", "case $x in a|b) echo 1;; *) echo 2;; esac", 'case "$1" in (a) echo 1 ;; esac',
+      "case $x in a) echo 1 ;& b) echo 2 ;;& *) : ;; esac", "if true; then case $x in a) ls;; esac; fi",
+      "case $x in a) case $y in b) ls;; esac;; *) pwd;; esac", "echo $(( (1+2)*3 ))", 'echo "$(( (1+2)*3 ))"',
+      "x=$(( 2 * (3+4) )); echo $x", "echo $((1+2))", "echo $(( ( (1+2) * (3+4) ) ))", "(( i++ )); echo $i",
+      "for ((i=0; i<3; i++)); do echo $i; done", "echo $((cd x; ls) | wc)")
+block("cat backend/.env.test.local", "cat .env.local", "cat backend/.env.prod", "cat .env.md.local", "cat .env",
+      "git grep foo .env", "git grep foo -- backend/.env", "git grep -e foo .env", "git log -- .env", "git log --grep=x .env",
+      "git log -S x -- backend/.env", "git show --grep=x .env.local",
+      "case $x in a) ssh h;; esac", "case $x in a) echo 1;; esac; ssh h", 'case $x in a) echo ";;" ; ssh h ;; esac',
+      "if true; then case $x in a) ls;; *) sudo ls;; esac; fi", "case $x in a) case $y in b) ls;; esac;; c) git push origin main;; esac",
+      "echo $(( $(ssh h) + 1 ))", 'echo "$(( $(ssh h) + 1 ))"', "echo $((ssh h; ls) | wc)", "((ssh h); ls)",
+      "echo $(( 1 + `ssh h` ))", "case $(ssh h) in a) ls;; esac")
 block("declare", "typeset", "declare -p", "readonly -p", "compgen -e", "gh label create release:minor")
 allow("declare -a x", "git config core.hooksPath", "git config --get alias.p", "export COMPOSE_PROJECT_NAME=bentley-x && make down",
       "export FOO=1 && make check")
@@ -208,6 +226,25 @@ E("Edit", {"file_path": "/r/backend/phpstan.neon", "old_string": "parameters:", 
 E("Edit", {"file_path": "/r/backend/deptrac.yaml", "old_string": "deptrac:", "new_string": "deptrac:\n  skip_violations: {}"}, "block", "Edit adds deptrac skip_violations")
 E("Edit", {"file_path": WF, "old_string": "timeout-minutes: 15", "new_string": "timeout-minutes: 45"}, "block", "Edit bumps timeout-minutes in a workflow")
 E("Edit", {"file_path": WF, "old_string": "name: ci", "new_string": "name: ci2"}, "allow", "Edit workflow name only")
+JOB = "  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps: []\n"
+for label, old, new, expect in [
+        ("raises timeout-minutes 15 -> 16", "timeout-minutes: 15", "timeout-minutes: 16", "block"),
+        ("raises one of two timeout-minutes", "timeout-minutes: 10\n  x:\n    timeout-minutes: 30", "timeout-minutes: 10\n  x:\n    timeout-minutes: 45", "block"),
+        ("removes timeout-minutes from a job that stays", "    runs-on: x\n    timeout-minutes: 15\n", "    runs-on: x\n", "block"),
+        ("makes timeout-minutes an expression", "timeout-minutes: 15", "timeout-minutes: ${{ inputs.t }}", "block"),
+        ("lowers timeout-minutes 30 -> 10", "timeout-minutes: 30", "timeout-minutes: 10", "allow"),
+        ("adds timeout-minutes to a job without one", "    runs-on: x\n", "    runs-on: x\n    timeout-minutes: 20\n", "allow"),
+        ("adds a job with its own timeout-minutes", "  a:\n    timeout-minutes: 15\n", "  a:\n    timeout-minutes: 15\n  b:\n    runs-on: x\n    timeout-minutes: 45\n", "allow"),
+        ("deletes a job together with its timeout-minutes", JOB + "  other:\n    runs-on: x\n    timeout-minutes: 5\n", JOB, "allow")]:
+    E("Edit", {"file_path": WF, "old_string": old, "new_string": new}, expect, f"Edit {label}")
+E("Write", {"file_path": "/nonexistent-dir/.github/workflows/new.yml", "content": "jobs:\n  a:\n    runs-on: x\n    timeout-minutes: 45\n"}, "allow", "Write a new workflow with timeout-minutes")
+VT = "/r/frontend/vitest.config.ts"
+E("Edit", {"file_path": "/r/frontend/vite.config.ts", "old_string": "testTimeout: 5000", "new_string": "testTimeout: 30000"}, "block", "Edit vite.config testTimeout 5000 -> 30000")
+E("Edit", {"file_path": VT, "old_string": "hookTimeout: 10000,", "new_string": "hookTimeout: 60000,"}, "block", "Edit vitest hookTimeout 10000 -> 60000")
+E("Edit", {"file_path": VT, "old_string": "retry: 0,", "new_string": "retry: 2,"}, "block", "Edit vitest retry 0 -> 2")
+E("MultiEdit", {"file_path": VT, "edits": [{"old_string": "testTimeout: 5000", "new_string": "testTimeout: 15000"}]}, "block", "MultiEdit vitest testTimeout")
+E("Edit", {"file_path": "/r/frontend/vite.config.ts", "old_string": "port: 5173,", "new_string": "port: 5174,"}, "allow", "Edit vite.config port")
+E("Edit", {"file_path": "/r/frontend/vite.config.ts", "old_string": "plugins: [vue()],", "new_string": "plugins: [vue(), x()],"}, "allow", "Edit vite.config plugins")
 for pat in ("test.describe.only('a', () => {});", "it.concurrent.only('a', () => {});", "describe.only('a', () => {});",
             "test.describe.serial.only('a', () => {});"):
     E("Edit", {"file_path": TS, "old_string": "// body", "new_string": pat}, "block", f"Edit adds {pat.split('(')[0]}")
@@ -259,6 +296,73 @@ def run_hook(hook: str, payload: dict | str, env: dict) -> subprocess.CompletedP
                           env=env, timeout=30, check=False)
 
 
+def hook_argv(hook: dict) -> list[str]:
+    """The argv Claude Code starts for a hook entry: "command" + "args", or a shell-style "command" line."""
+    def sub(x: str) -> str:
+        return x.replace("${CLAUDE_PROJECT_DIR}/bin/claude-guards", GUARDS_DIR).replace("${CLAUDE_PROJECT_DIR}", ROOT)
+    if "args" in hook:
+        return [sub(hook["command"])] + [sub(a) for a in hook["args"]]
+    return [sub(x) for x in shlex.split(hook["command"])]
+
+
+def wiring(report) -> None:
+    with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as fh:
+        hooks = json.load(fh).get("hooks", {})
+    expected = {  # (event, matcher) -> (script, onFailure must be "block", payload that must block, payload that must pass)
+        ("PreToolUse", "Bash"): (BASH, True, {"tool_name": "Bash", "tool_input": {"command": "ssh host"}},
+                                 {"tool_name": "Bash", "tool_input": {"command": "git status -sb"}}),
+        ("PreToolUse", "Edit|Write|MultiEdit"): (EDIT, True, {"tool_name": "Edit", "tool_input": {
+            "file_path": "/r/frontend/e2e/a.spec.ts", "old_string": "x", "new_string": "test.skip('a', () => {});"}},
+            {"tool_name": "Edit", "tool_input": {"file_path": "/r/frontend/e2e/a.spec.ts", "old_string": "x", "new_string": "y"}}),
+    }
+    found: dict[tuple[str, str], list[dict]] = {}
+    for event, groups in hooks.items():
+        for group in groups:
+            found.setdefault((event, group.get("matcher", "")), []).extend(group.get("hooks", []))
+    for key, (script, must_block, bad, good) in expected.items():
+        label = f"settings.json {key[0]} {key[1]}"
+        entries = [h for h in found.get(key, []) if h.get("type") == "command" and os.path.basename(hook_argv(h)[-1]) == script]
+        report(len(entries) == 1, script, "wired", f"{label} runs {script} exactly once")
+        if len(entries) != 1:
+            continue
+        hook = entries[0]
+        report(hook.get("onFailure") == "block", script, "block", f'{label} has "onFailure": "block" (a crash or a missing interpreter must not allow)')
+        argv = hook_argv(hook)
+        for payload, want in ((bad, 2), (good, 0)):
+            r = subprocess.run(argv, input=json.dumps(payload), capture_output=True, text=True, env=clean_env(), timeout=30, check=False)
+            report(r.returncode == want, script, "block" if want == 2 else "allow", f"{label}: configured command line {'blocks' if want == 2 else 'allows'} its sample",
+                   f"rc={r.returncode} stderr={r.stderr.strip()[:120]!r}")
+        # No interpreter: the spawn fails. Claude Code only treats that as a block because of onFailure=block.
+        empty = os.path.join(SCRATCH, "empty-path")
+        os.makedirs(empty, exist_ok=True)
+        try:
+            r = subprocess.run(argv, input=json.dumps(good), capture_output=True, text=True, env=clean_env({"PATH": empty}), timeout=30, check=False)
+            failed_spawn = r.returncode not in (0, 2)
+        except OSError:
+            failed_spawn = True
+        report(failed_spawn, script, "fail", f"{label}: without an interpreter on PATH the command line fails, it does not answer")
+        # The script crashes before it can answer (a broken import): exit 1 is neither allow (0) nor block (2).
+        # Claude Code counts that as a hook failure, and onFailure=block turns it into a block.
+        crash = os.path.join(SCRATCH, "crash")
+        os.makedirs(crash, exist_ok=True)
+        with open(os.path.join(crash, "json.py"), "w", encoding="utf-8") as fh:
+            fh.write("raise ImportError('simulated crash')\n")
+        r = subprocess.run(argv, input=json.dumps(good), capture_output=True, text=True, env=clean_env({"PYTHONPATH": crash}), timeout=30, check=False)
+        report(r.returncode not in (0, 2), script, "fail", f"{label}: a crash on startup is a failure, not an allow", f"rc={r.returncode}")
+    post = [h for h in found.get(("PostToolUse", "Edit|Write|MultiEdit"), []) if os.path.basename(hook_argv(h)[-1]) == POST]
+    report(len(post) == 1, POST, "wired", "settings.json PostToolUse Edit|Write|MultiEdit runs check_edited.py exactly once")
+    if len(post) == 1:
+        bad_json = os.path.join(SCRATCH, "wired-bad.json")
+        with open(bad_json, "w", encoding="utf-8") as fh:
+            fh.write('{"a": }')
+        r = subprocess.run(hook_argv(post[0]), input=json.dumps({"tool_name": "Write", "tool_input": {"file_path": bad_json}}),
+                           capture_output=True, text=True, env=clean_env(), timeout=30, check=False)
+        report(r.returncode == 2, POST, "block", "settings.json: the configured check_edited command line reports a syntax error", f"rc={r.returncode}")
+    for h in (x for hs in found.values() for x in hs):
+        script = hook_argv(h)[-1]
+        report(os.path.isfile(script), os.path.basename(script), "exists", f"settings.json hook script exists: {os.path.basename(script)}")
+
+
 def main() -> int:
     passed = failed = 0
 
@@ -308,6 +412,9 @@ def main() -> int:
         if name.endswith((".yml", ".yaml")) and not have_yaml:
             print(f"skip {POST:<15} {expect:<6} {label} (PyYAML not installed)")
             continue
+        if name.endswith(".php") and expect == "block" and not shutil.which("php"):
+            print(f"skip {POST:<15} {expect:<6} {label} (php not installed)")
+            continue
         path = os.path.join(proj, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
@@ -325,6 +432,10 @@ def main() -> int:
         report(ok, POST, expect.split("+")[0], label, f"rc={r.returncode} stdout={r.stdout.strip()[:120]!r} stderr={r.stderr.strip()[:120]!r}")
     r = run_hook(POST, {"tool_name": "Write", "tool_input": {"file_path": os.path.join(proj, "missing.php")}}, clean_env({"CLAUDE_PROJECT_DIR": proj}))
     report(r.returncode == 0, POST, "allow", "a file that does not exist is ignored")
+
+    # Wiring: run the hook command lines that .claude/settings.json really configures, not the scripts
+    # by name. Catches a typo in a path, a renamed script, a lost onFailure and a hook that is not wired.
+    wiring(report)
 
     print(f"\n{passed} passed, {failed} failed")
     return 1 if failed else 0

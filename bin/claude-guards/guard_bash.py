@@ -63,15 +63,36 @@ def _prep_dq(s: str, i: int, depth: int, term: str | None) -> tuple[str, int]:
             out.append(s[i : i + 2])
             i += 2
         elif c == "$" and s[i + 1 : i + 2] == "(":
-            sub, i = _prep_scope(s, i + 2, ")", depth + 1)
-            check_script_prepped(sub, depth + 1)
-            out.append(MARK)
+            i = _dollar_paren(s, i, depth, out)
         elif c == "`":
             i = _backtick(s, i, depth, out)
         else:
             out.append(c)
             i += 1
     return "".join(out), i
+
+
+def _arith_end(s: str, i: int, depth: int) -> int:
+    """s[i:] starts with '((' : index after the matching '))' if this is arithmetic, else -1.
+
+    `$(( (1+2)*3 ))` is arithmetic, `$((cd x; ls) | wc)` is a command substitution around a subshell:
+    bash decides by whether the inner scope is closed by a second ')' directly. Substitutions nested in
+    the expression are still checked while it is scanned."""
+    _, j = _prep_scope(s, i + 2, ")", depth + 1)
+    return j + 1 if s[j - 1 : j] == ")" and s[j : j + 1] == ")" else -1
+
+
+def _dollar_paren(s: str, i: int, depth: int, out: list[str]) -> int:
+    """s[i:] starts with '$(' : check the substitution (or skip the arithmetic) and return the new index."""
+    if s.startswith("$((", i):
+        end = _arith_end(s, i + 1, depth)
+        if end >= 0:
+            out.append(MARK)
+            return end
+    sub, i = _prep_scope(s, i + 2, ")", depth + 1)
+    check_script_prepped(sub, depth + 1)
+    out.append(MARK)
+    return i
 
 
 def _backtick(s: str, i: int, depth: int, out: list[str]) -> int:
@@ -122,9 +143,7 @@ def _prep_scope(s: str, i: int, closer: str | None, depth: int) -> tuple[str, in
                 out.append(s[i : i + 2])
                 i += 2
         elif c == "$" and nxt == "(":
-            sub, i = _prep_scope(s, i + 2, ")", depth + 1)
-            check_script_prepped(sub, depth + 1)
-            out.append(MARK)
+            i = _dollar_paren(s, i, depth, out)
         elif c in "<>" and nxt == "(":
             sub, i = _prep_scope(s, i + 2, ")", depth + 1)
             check_script_prepped(sub, depth + 1)
@@ -192,6 +211,9 @@ def _prep_scope(s: str, i: int, closer: str | None, depth: int) -> tuple[str, in
             pending.append(("".join(delim), quoted, tabs))
             out.append(" << H ")
             i = j
+        elif c == "(" and nxt == "(" and at_word_start() and (end := _arith_end(s, i, depth)) >= 0:
+            out.append(" true ")  # `((i++))` / `for ((;;))`: arithmetic, not a command named by its contents
+            i = end
         elif c == "(":
             pdepth += 1
             out.append(c)
@@ -212,6 +234,16 @@ def _prep_scope(s: str, i: int, closer: str | None, depth: int) -> tuple[str, in
     return "".join(out), i
 
 
+def _is_case_header(cur: list[object]) -> bool:
+    """True for `case WORD in`, possibly after keywords such as `then`."""
+    for j, x in enumerate(cur):
+        if x == "case":
+            return len(cur) - j == 3 and isinstance(cur[j + 1], str)
+        if not (isinstance(x, str) and x in KEYWORDS):
+            return False
+    return False
+
+
 def check_script(text: str, depth: int = 0) -> None:
     prepped, _ = _prep_scope(text, 0, None, depth)
     check_script_prepped(prepped, depth)
@@ -229,22 +261,40 @@ def check_script_prepped(prepped: str, depth: int) -> None:
         block(f"cannot parse this command ({exc}); simplify it")
     punct = set("();<>|&")
     ops = re.compile(r"&>>?|<<<|<<-?|>>|>&|<&|<>|>\||[<>]|.")
-    cmds: list[list[object]] = []
+    cmds: list[tuple[list[object], bool]] = []  # (words, they are the patterns of a `case` clause)
     cur: list[object] = []
+    # One entry per open `case`: "pat" while its patterns are read (`a|b)`), "body" while the clause's
+    # commands are. A pattern is not a command (`*)` is no glob), but it is still looked at: a quoted
+    # `";;"` is one punctuation token here, so a pattern that is really a command must not hide.
+    modes: list[str] = []
+    prev = ""
     for t in tokens:
         if set(t) <= punct:
             for piece in ops.findall(t):
                 if piece[0] in "<>" or piece.startswith("&>"):
                     cur.append(REDIR)
                 else:
+                    in_pat = bool(modes) and modes[-1] == "pat"
                     if cur:
-                        cmds.append(cur)
+                        cmds.append((cur, in_pat))
                     cur = []
+                    if piece == ")" and in_pat:
+                        modes[-1] = "body"
+                    elif piece in (";", "&") and prev == ";" and modes and modes[-1] == "body":
+                        modes[-1] = "pat"  # `;;`, `;&` or `;;&` ends a clause
+                prev = piece
         else:
+            prev = ""
+            if t == "esac" and not cur and modes:
+                modes.pop()
+                continue
             cur.append(t)
+            if t == "in" and _is_case_header(cur):
+                cur = []
+                modes.append("pat")
     if cur:
-        cmds.append(cur)
-    for cmd in cmds:
+        cmds.append((cur, bool(modes) and modes[-1] == "pat"))
+    for cmd, is_pattern in cmds:
         words_all = [x for x in cmd if x is not REDIR]
         words: list[str] = []
         skip = False
@@ -258,7 +308,7 @@ def check_script_prepped(prepped: str, depth: int) -> None:
                     words.pop()
                 continue
             words.append(x)  # type: ignore[arg-type]
-        check_simple([str(x) for x in words_all], words, depth)
+        check_simple([str(x) for x in words_all], words, depth, pattern=is_pattern)
 
 
 # --------------------------------------------------------------------------------------
@@ -273,7 +323,10 @@ RISKY_NAMES = {"ssh", "scp", "sftp", "rsync", "sshfs", "sshpass", "autossh", "mo
                "sudo", "doas", "pkexec", "su"}
 # State that has to survive from one simple command to the next inside one hook call.
 STATE: dict = {"branch_unsure": False, "export_env": {}}
-ENV_OK = {".env.example", ".env.sample", ".env.dist", ".env.template"}
+# Committed, non-secret env files (backend/.env.test is tracked) and documentation ABOUT env files.
+# `.env.test.local`, `.env.local`, `.env.prod` and the like stay secret.
+ENV_OK = {".env.example", ".env.sample", ".env.dist", ".env.template", ".env.test"}
+ENV_DOC_EXT = (".md", ".rst", ".adoc")
 SECRET_EXEMPT = {"ls", "test", "[", "[[", "stat", "touch", "make"}
 GIT_SECRET_EXEMPT = {"check-ignore", "ls-files", "status", "rm"}
 SHELLS = {"bash", "sh", "dash", "zsh", "ksh", "ash", "fish", "mksh", "csh", "tcsh"}
@@ -307,7 +360,7 @@ def is_secret(word: str) -> bool:
         return any(is_secret(v) for v in brace_variants(word) if v != word)
     for cand in {word, word.split("=", 1)[-1]}:
         base = cand.rstrip("/").rsplit("/", 1)[-1]
-        if base == ".env" or (base.startswith(".env.") and base not in ENV_OK):
+        if base == ".env" or (base.startswith(".env.") and base not in ENV_OK and not base.endswith(ENV_DOC_EXT)):
             return True
         if SECRET_RE.search(cand):
             return True
@@ -352,7 +405,45 @@ def current_branch() -> str:
         return ""
 
 
-def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, str] | None = None) -> None:
+# git options whose value is text to match (a message, a pickaxe string), not a path.
+GIT_PATTERN_OPTS = ("--grep", "--author", "--committer")
+
+
+def _drop_git_patterns(scan: list[str], sub: str) -> list[str]:
+    """`git log --grep=.env` and `git grep .env` search for the text; they do not open the file.
+
+    Everything after `--` and every other word stays in, so `git grep foo .env` and `git log -- .env`
+    are still seen."""
+    i = scan.index(sub) + 1 if sub in scan else len(scan)
+    out = scan[:i]
+    pattern_pending = sub == "grep"  # `git grep PATTERN path...`: the first word that is no option
+    while i < len(scan):
+        x = scan[i]
+        if x == "--":
+            out.extend(scan[i:])
+            break
+        if x.split("=", 1)[0] in GIT_PATTERN_OPTS:
+            i += 1 if "=" in x else 2  # `--grep X` takes the next word
+            continue
+        if sub != "grep" and x[:2] in ("-S", "-G"):
+            i += 1 if len(x) > 2 else 2  # `-Sfoo` or `-S foo`
+            continue
+        if sub == "grep":
+            if x in ("-e", "--regexp"):
+                i += 2
+                pattern_pending = False
+                continue
+            if pattern_pending and not x.startswith("-"):
+                pattern_pending = False
+                i += 1
+                continue
+        out.append(x)
+        i += 1
+    return out
+
+
+def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, str] | None = None,
+                 pattern: bool = False) -> None:
     assigns = dict(assigns or {})
     via_xargs = False
     while w:
@@ -383,6 +474,8 @@ def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, st
                     if not scan[k].startswith("-"):
                         del scan[k]
                         break
+        if name0 == "git" and sub0 in ("grep", "log", "rev-list", "shortlog", "show", "diff", "blame"):
+            scan = _drop_git_patterns(scan, sub0)
         for x in scan:
             if is_secret(x):
                 block(f"'{x}' is a secret location; do not read it through the shell "
@@ -395,7 +488,7 @@ def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, st
         if MARK in x and ("/" not in x or MARK in name) or ("$" in name) or ("`" in name):
             block(f"the command name '{x.replace(MARK, '$(...)')}' comes from an expansion and cannot be inspected; "
                   "write the command out literally")
-        if re.search(r"[*?\[{]", name) and name not in ("[", "[["):
+        if re.search(r"[*?\[{]", name) and name not in ("[", "[[") and not pattern:
             block(f"the command name '{x}' contains glob/brace characters and cannot be inspected; write it out literally")
         if name in ("ssh", "scp", "sftp", "rsync", "sshfs", "sshpass", "autossh", "mosh", "ssh-copy-id"):
             block(f"'{name}' is not allowed for agents (no remote shells or copies); ask Sebastian to run it")

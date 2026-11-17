@@ -59,6 +59,12 @@ jobs:
       - name: Check links
         run: python3 bin/check-doc-links
 
+      # Same job, same reason (needs only python3, takes seconds). The 500+ cases are the only
+      # specification of the agent guardrail hooks (ADR-0068); without a run here, a regex change
+      # can silently stop a rule from firing. Also runs the command lines from .claude/settings.json.
+      - name: Agent guardrail hooks still block and allow what they should (ADR-0068)
+        run: python3 bin/claude-guards/test_guards.py
+
   adr:
     name: ADR required for sensitive changes
     runs-on: ubuntu-latest

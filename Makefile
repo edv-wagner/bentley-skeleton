@@ -196,7 +196,7 @@ docs: ## Regenerate the generated inventories (docs/SERVICES.md, ENDPOINTS.md, P
 docs-check: ## Fail if any generated inventory is stale, naming the file
 	$(HOST_BACKEND) $(PHP) bin/console app:docs:generate --check
 
-# Not part of `check` or `ci`: whether CI runs it is a decision for the maintainer (ADR-0068).
+# Part of `check` and of the `docs` workflow (ADR-0068): a rule that stops firing is a red test.
 guards-test: ## Test the agent guardrail hooks in bin/claude-guards/ (blocked and allowed commands)
 	python3 bin/claude-guards/test_guards.py
 
@@ -231,7 +231,7 @@ e2e: db-assert-disposable ## Playwright end-to-end suite against the running sta
 
 ## ---------------------------------------------------------------- aggregate
 
-check: lint stan arch test front-lint front-test ## Everything CI runs, except e2e
+check: guards-test lint stan arch test front-lint front-test ## Everything CI runs, except e2e
 
 ci: check docs-check coverage e2e ## Literally everything
 
