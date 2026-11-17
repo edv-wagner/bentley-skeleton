@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for the Bash tool: blocks commands an agent session must not run (ADR-0066).
+"""PreToolUse hook for the Bash tool: blocks commands an agent session must not run (ADR-0068).
 
 Input : hook JSON on stdin (.tool_name, .tool_input.command).
 Output: exit 0 = allow; exit 2 = block, one-line reason on stderr (the agent sees it).

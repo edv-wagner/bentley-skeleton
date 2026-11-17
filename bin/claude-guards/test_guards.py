@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Table-driven test of the agent guardrail hooks (ADR-0066). Run: make guards-test
+"""Table-driven test of the agent guardrail hooks (ADR-0068). Run: make guards-test
 
 Every case is: hook, tool name + tool input, expected outcome (allow / block). The input is piped
 into the hook script exactly as Claude Code would, so no blocked command is ever executed.

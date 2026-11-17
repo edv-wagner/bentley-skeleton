@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse hook for Edit/Write/MultiEdit: fast syntax check of the file just written (ADR-0066).
+"""PostToolUse hook for Edit/Write/MultiEdit: fast syntax check of the file just written (ADR-0068).
 
 Input : hook JSON on stdin (.tool_input.file_path).
 Output: exit 2 + message on stderr when the file has a syntax error (PostToolUse cannot undo the
