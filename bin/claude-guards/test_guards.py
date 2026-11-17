@@ -36,6 +36,11 @@ def E(tool: str, ti: dict, expect: str, label: str) -> None:
     cases.append(dict(hook=EDIT, tool=tool, ti=ti, expect=expect, env={}, label=label))
 
 
+def M(cmd: str, expect: str) -> None:
+    """The same hook, called for the Monitor tool (it runs shell commands too)."""
+    cases.append(dict(hook=BASH, tool="Monitor", ti={"command": cmd}, expect=expect, env={}, label=f"[Monitor] {cmd}"))
+
+
 def block(*cmds: str, env: dict | None = None) -> None:
     for c in cmds:
         B(c, "block", env)
@@ -177,6 +182,43 @@ block("cat backend/.env.test.local", "cat .env.local", "cat backend/.env.prod", 
       "if true; then case $x in a) ls;; *) sudo ls;; esac; fi", "case $x in a) case $y in b) ls;; esac;; c) git push origin main;; esac",
       "echo $(( $(ssh h) + 1 ))", 'echo "$(( $(ssh h) + 1 ))"', "echo $((ssh h; ls) | wc)", "((ssh h); ls)",
       "echo $(( 1 + `ssh h` ))", "case $(ssh h) in a) ls;; esac")
+# review follow-up: Monitor, gh api replies / resolving threads, the guardrails protect themselves in the shell
+for c in ("ssh host", "bash -c 'ssh host'", "git push origin main", "git push origin HEAD:heads/main", "cat backend/.env",
+          "gh pr merge 5", "sed -i s/a/b/ .claude/settings.json", "echo x > bin/claude-guards/guard_bash.py"):
+    M(c, "block")
+for c in ("git status -sb", "ls bin/claude-guards", "python3 bin/claude-guards/test_guards.py", "gh pr list"):
+    M(c, "allow")
+allow("gh api repos/o/r/pulls/65/comments/123/replies -f body=ok",
+      "gh api repos/o/r/pulls/65/comments/123/replies --method POST -f body='Fixed in abc1234'",
+      "gh api -X POST repos/o/r/pulls/5/comments/9/replies -f body=x",
+      'gh api graphql -f query="mutation { resolveReviewThread(input:{threadId:\\"X\\"}) { thread { isResolved } } }"',
+      'gh api graphql -f query="mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}) { thread { isResolved } } }" -f id=X',
+      'gh api graphql -f query="mutation { unresolveReviewThread(input:{threadId:\\"X\\"}) { thread { id } } }"',
+      'gh api graphql -f query="mutation { addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:\\"X\\", body:\\"y\\"}) { comment { id } } }"',
+      'gh api graphql -f query="query { repository(owner:\\"o\\",name:\\"r\\") { pullRequest(number:1) { reviewThreads(first:5) { nodes { id isResolved } } } } }"')
+block("gh api repos/o/r/pulls/comments/123/replies -f body=x", "gh api repos/o/r/pulls/65/comments/123/reactions -f content=+1",
+      "gh api repos/o/r/issues/5/comments/9/replies -f body=x",
+      'gh api graphql -f query="mutation { mergePullRequest(input:{pullRequestId:\\"X\\"}) { clientMutationId } }"',
+      'gh api graphql -f query="mutation { deleteRef(input:{refId:\\"X\\"}) { clientMutationId } }"',
+      'gh api graphql -f query="mutation { a: resolveReviewThread(input:{threadId:\\"X\\"}) { clientMutationId } m: mergePullRequest(input:{pullRequestId:\\"P\\"}) { clientMutationId } }"',
+      'gh api graphql -f query="mutation { resolveReviewThread (input : {threadId:\\"X\\"}) { clientMutationId } } mutation { mergePullRequest(input:{a:1}) { clientMutationId } }"',
+      'gh api graphql -f query="mutation { enablePullRequestAutoMerge(input:{pullRequestId:\\"X\\"}) { clientMutationId } }"',
+      "gh api graphql -F query=@q.graphql", "gh api graphql --input q.json", "gh api graphql --input=q.json")
+allow("cat .claude/settings.json", "ls bin/claude-guards", "ls -la .claude", "python3 bin/claude-guards/test_guards.py",
+      "git diff origin/main -- .claude/settings.json", "git log -p -- bin/claude-guards", "git show origin/main:bin/claude-guards/guard_bash.py",
+      "grep -rn foo bin/claude-guards", "sed -n 1,5p bin/claude-guards/guard_bash.py", 'find bin/claude-guards -name "*.py"',
+      "wc -l bin/claude-guards/*.py", "diff -u a bin/claude-guards/guard_bash.py", 'git commit -m "fix bin/claude-guards/guard_bash.py"',
+      "cat .claude/settings.json | jq .hooks", "head -3 .claude/settings.json 2>&1", "git status -sb -- .claude")
+block("echo x > .claude/settings.json", "echo x >> bin/claude-guards/guard_bash.py", "cat a | tee .claude/settings.json",
+      "sed -i s/a/b/ .claude/settings.json", "sed -i.bak s/a/b/ bin/claude-guards/guard_edit.py", "sed -ni 's/a/b/p' .claude/settings.json",
+      "sed --in-place s/a/b/ .claude/settings.json", "sed -n 'w bin/claude-guards/x.py' foo", "cp /tmp/x .claude/settings.json",
+      "mv /tmp/x bin/claude-guards/guard_bash.py", "rm -rf bin/claude-guards", "rm .claude/settings.json", "ln -sf /tmp/x .claude/settings.json",
+      "truncate -s 0 .claude/settings.json", "dd if=/dev/null of=.claude/settings.json", "git checkout origin/main -- bin/claude-guards",
+      "git restore .claude/settings.json", "git rm bin/claude-guards/test_guards.py", "perl -pi -e s/a/b/ .claude/settings.json",
+      "find bin/claude-guards -name x -delete", "find bin/claude-guards -exec rm {} +", "bash -c 'sed -i s/a/b/ .claude/settings.json'",
+      "env sed -i s/a/b/ .claude/settings.json", "chmod 777 bin/claude-guards/guard_bash.py", "touch .claude/settings.json",
+      "install -m 644 x .claude/settings.json", "echo x &> .claude/settings.json", "cat < /dev/null > /home/x/proj/.claude/settings.local.json",
+      "mv bin/claude-guards /tmp/g", "python3 -c 'print(1)' .claude/settings.json", "mv /tmp/x ./bin/claude-guards/check_edited.py")
 block("declare", "typeset", "declare -p", "readonly -p", "compgen -e", "gh label create release:minor")
 allow("declare -a x", "git config core.hooksPath", "git config --get alias.p", "export COMPOSE_PROJECT_NAME=bentley-x && make down",
       "export FOO=1 && make check")
@@ -309,7 +351,7 @@ def wiring(report) -> None:
     with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as fh:
         hooks = json.load(fh).get("hooks", {})
     expected = {  # (event, matcher) -> (script, onFailure must be "block", payload that must block, payload that must pass)
-        ("PreToolUse", "Bash"): (BASH, True, {"tool_name": "Bash", "tool_input": {"command": "ssh host"}},
+        ("PreToolUse", "Bash|Monitor"): (BASH, True, {"tool_name": "Monitor", "tool_input": {"command": "ssh host"}},
                                  {"tool_name": "Bash", "tool_input": {"command": "git status -sb"}}),
         ("PreToolUse", "Edit|Write|MultiEdit"): (EDIT, True, {"tool_name": "Edit", "tool_input": {
             "file_path": "/r/frontend/e2e/a.spec.ts", "old_string": "x", "new_string": "test.skip('a', () => {});"}},

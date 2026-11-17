@@ -306,6 +306,10 @@ def check_script_prepped(prepped: str, depth: int) -> None:
                 skip = True
                 if words and words[-1].isdigit():  # "2>file": the 2 was an fd, not a word
                     words.pop()
+                target = cmd[idx + 1] if idx + 1 < len(cmd) else ""
+                if isinstance(target, str) and protected_word(target):
+                    block(f"'{target}' belongs to the guardrails (ADR-0068); redirecting into it is not allowed. "
+                          "Report what needs to change and ask Sebastian")
                 continue
             words.append(x)  # type: ignore[arg-type]
         check_simple([str(x) for x in words_all], words, depth, pattern=is_pattern)
@@ -405,6 +409,47 @@ def current_branch() -> str:
         return ""
 
 
+# The guardrails protect themselves. .claude/settings.json and bin/claude-guards/ are denied to the Edit
+# tools in settings.json; this is the same rule for the shell (redirects, tee, sed -i, cp, mv, rm, git
+# checkout ...). Reading is fine. A seatbelt: `cd bin/claude-guards && sed -i ...` still gets through.
+PROTECTED_RE = re.compile(r"\.claude/settings(?:\.local)?\.json|(?:^|[/=:\s'\"])bin/claude-guards(?:/|$)|(?:^|[/=:\s'\"])\.claude/?$")
+PROTECTED_READ_OK = {"cat", "head", "tail", "less", "more", "wc", "grep", "egrep", "fgrep", "rg", "ag", "ls", "stat", "diff", "cmp",
+                     "test", "[", "[[", "echo", "printf", "true", "cd", "pushd", "popd", "du", "realpath", "readlink", "basename",
+                     "dirname", "sha256sum", "sha1sum", "md5sum", "cksum", "nl", "od", "hexdump", "strings", "cut", "tr", "jq",
+                     "bat", "tac", "rev", "fold", "make"}
+GIT_READ_ONLY = {"status", "diff", "log", "show", "blame", "ls-files", "ls-tree", "check-ignore", "grep", "rev-list", "shortlog",
+                 "cat-file", "diff-tree", "rev-parse"}
+FIND_WRITES = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
+
+
+def protected_word(x: str) -> bool:
+    return not re.search(r"\s", x) and bool(PROTECTED_RE.search(x))
+
+
+def check_protected(name0: str, sub0: str, raw: list[str]) -> None:
+    plain = [x for x in raw if protected_word(x)]
+    # A sed script (`w FILE`) or a python snippet can name a file inside one quoted word; for every other
+    # command a quoted sentence that mentions a path (a commit message) is prose.
+    scripty = [x for x in raw if re.search(r"\s", x) and PROTECTED_RE.search(x)] if name0 in ("sed", "python3", "python") else []
+    if not plain and not scripty:
+        return
+    if name0 == "sed":
+        in_place = any(re.match(r"^-[A-Za-z]*i", x) or x.startswith("--in-place") for x in raw[1:] if x.startswith("-"))
+        ok = not in_place and not scripty
+    elif name0 == "find":
+        ok = not any(x in FIND_WRITES or x.startswith("-fprint") for x in raw)
+    elif name0 in ("python3", "python"):
+        ok = "-c" not in raw and not scripty
+    elif name0 == "git":
+        ok = sub0 in GIT_READ_ONLY
+    else:
+        ok = name0 in PROTECTED_READ_OK
+    if not ok:
+        hit = (plain or scripty)[0]
+        block(f"'{hit if len(hit) < 60 else hit[:57] + '...'}' belongs to the guardrails (ADR-0068); agents do not change them "
+              "through the shell either. Report what needs to change and ask Sebastian")
+
+
 # git options whose value is text to match (a message, a pickaxe string), not a path.
 GIT_PATTERN_OPTS = ("--grep", "--author", "--committer")
 
@@ -461,6 +506,7 @@ def check_simple(raw: list[str], w: list[str], depth: int, assigns: dict[str, st
     sub0 = git_subcommand(w) if name0 == "git" else ""
     if name0 in ("cd", "pushd", "popd"):
         STATE["branch_unsure"] = True  # a later `git push` may now run in another checkout
+    check_protected(name0, sub0, raw)
     if not (name0 in SECRET_EXEMPT or (name0 == "git" and sub0 in GIT_SECRET_EXEMPT)):
         scan = list(raw)
         if name0 in ("grep", "egrep", "fgrep", "rg", "ag"):
@@ -859,7 +905,10 @@ GH_API_WRITE_OK = re.compile(
     rf"^{_REPO}/(issues|pulls)/\d+(/(comments|reviews|requested_reviewers))?/?$"
     rf"|^{_REPO}/(issues|pulls)/comments/\d+/?$"
     rf"|^{_REPO}/pulls/\d+/(comments|reviews/\d+(/(events|comments|dismissals))?)(/\d+)?/?$"
+    rf"|^{_REPO}/pulls/\d+/comments/\d+/replies/?$"  # answer in an inline review thread
 )
+# The only GraphQL mutations an agent may send: answering and resolving review threads, and comments.
+GRAPHQL_MUTATION_OK = {"resolvereviewthread", "unresolvereviewthread", "addpullrequestreviewthreadreply", "addcomment"}
 
 
 def check_gh(w: list[str]) -> None:
@@ -913,6 +962,7 @@ def check_gh(w: list[str]) -> None:
 def check_gh_api(a: list[str]) -> None:
     method = ""
     has_fields = False
+    from_file = False  # --input FILE or a field value read from a file (-F query=@file): not inspectable
     fields = ""
     endpoint = ""
     k = 0
@@ -928,15 +978,19 @@ def check_gh_api(a: list[str]) -> None:
         elif x in ("-f", "-F", "--field", "--raw-field"):
             has_fields = True
             fields += " " + (a[k + 1] if k + 1 < len(a) else "")
+            from_file = from_file or bool(re.match(r"^[^=]+=@", a[k + 1] if k + 1 < len(a) else ""))
             k += 1
         elif re.match(r"^(-[fF].+|--field=|--raw-field=)", x):
             has_fields = True
             fields += " " + x
+            from_file = from_file or bool(re.search(r"=@", x))
         elif x == "--input":
             has_fields = True
+            from_file = True
             k += 1
         elif x.startswith("--input="):
             has_fields = True
+            from_file = True
         elif x in ("-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"):
             k += 1
         elif x.startswith("-"):
@@ -950,8 +1004,13 @@ def check_gh_api(a: list[str]) -> None:
         return
     ep = endpoint.lower().lstrip("/")
     if ep == "graphql":
+        if from_file:
+            block("gh api graphql with --input or a query read from a file cannot be inspected; put the query in -f query=...")
         if "mutation" in fields.lower():
-            block("gh api graphql mutations are not allowed")
+            names = {m.lower() for m in re.findall(r"(\w+)\s*\(\s*input\s*:", fields)}
+            if not names or not names <= GRAPHQL_MUTATION_OK or fields.lower().count("mutation") > 1:
+                block("gh api graphql mutations are not allowed, except answering/resolving review threads and comments "
+                      "(resolveReviewThread, unresolveReviewThread, addPullRequestReviewThreadReply, addComment)")
         return  # a graphql query is a POST but only reads
     if "release:" in fields.lower():
         block("the release label is set by Sebastian only; leave it off")
