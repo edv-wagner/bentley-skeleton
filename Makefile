@@ -215,11 +215,13 @@ front-build: ## Production SPA build, then the bundle-size budget
 front-budget: ## Fail if the built SPA exceeds the gzipped size budget
 	node bin/bundle-budget.mjs
 
-e2e: ## Playwright end-to-end suite against the running stack
+e2e: db-assert-disposable ## Playwright end-to-end suite against the running stack
 	# Clear the rate-limit counters first. The login limiter is 5 attempts per 15 minutes per
 	# (IP + email), which is correct behaviour and exactly what a repeated local e2e run trips:
 	# the tests then fail with 429 rather than the thing they were asserting. CI starts a fresh
 	# stack so Redis is already empty; locally it is not.
+	# The assertion runs before the flush, not just inside Playwright: FLUSHDB must not touch
+	# Redis on a database that is not marked disposable (ADR-0045).
 	-$(COMPOSE) exec -T redis redis-cli FLUSHDB > /dev/null
 	npm --prefix frontend run e2e
 
