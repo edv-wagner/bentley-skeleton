@@ -334,6 +334,10 @@ def clean_env(extra: dict | None = None) -> dict:
 
 def run_hook(hook: str, payload: dict | str, env: dict) -> subprocess.CompletedProcess:
     data = payload if isinstance(payload, str) else json.dumps(payload)
+    # GUARDS_DIR comes from the environment on purpose: pointing it at a copy of the hooks is the
+    # negative control described in the module docstring. The argv is a list (no shell), the caller
+    # is the developer or CI itself, and this file is test code that never ships.
+    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
     return subprocess.run([sys.executable, os.path.join(GUARDS_DIR, hook)], input=data, capture_output=True, text=True,
                           env=env, timeout=30, check=False)
 
