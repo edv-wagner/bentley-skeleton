@@ -12,7 +12,7 @@
 # decides "host" before `up` has started anything, and the migration runs against nothing. The
 # sequence below is transcribed from .github/workflows/e2e.yml, which is the only place in the
 # repository that brings the whole stack up and is proven on every pull request. This script
-# never calls make (ADR-0048).
+# never calls make (ADR-0036).
 #
 # Everything here is idempotent. A second run updates; it does not duplicate, and it never
 # overwrites a file that carries state — an existing .env, secret or key is left alone.
@@ -192,7 +192,7 @@ install_dev() {
     if [ "$no_fixtures" -eq 0 ]; then
         step "Demo dataset"
         # After the migration, never before: the disposable_database table this mark lives in
-        # is created by one (ADR-0045).
+        # is created by one (ADR-0033).
         console app:database:mark-disposable \
             --note="bin/install dev on $(hostname) at $(date -u +%FT%TZ)" > /dev/null
         ok "database marked disposable — fixtures, db-reset and e2e may destroy it"
@@ -378,7 +378,7 @@ prod_resolve_image() {
         digest="$(docker buildx imagetools inspect "ghcr.io/${repo}:${version}" --format '{{.Manifest.Digest}}' 2>/dev/null)" \
             || die "Cannot read ghcr.io/${repo}:${version}." \
                    "If the package is private: docker login ghcr.io" \
-                   "If the tag does not exist yet: the publish job runs when a version tag is created (ADR-0049)."
+                   "If the tag does not exist yet: the publish job runs when a version tag is created (ADR-0037)."
         APP_IMAGE="ghcr.io/${repo}@${digest}"
     elif [ -n "${APP_IMAGE:-}" ]; then
         : # already exported in this shell
@@ -411,7 +411,7 @@ prod_resolve_image() {
         docker pull --quiet "$APP_IMAGE" >/dev/null 2>&1 \
             || die "Cannot pull $APP_IMAGE." \
                    "If the registry is private: docker login ghcr.io" \
-                   "If the tag was never published: the publish job runs when a version tag is created (ADR-0049)."
+                   "If the tag was never published: the publish job runs when a version tag is created (ADR-0037)."
     fi
 
     # ./.env is what compose reads for ${...} interpolation, so every later `docker compose ps`
@@ -468,7 +468,7 @@ refuse_unless_yes() {
 }
 
 # The application's view of its own configuration, read from INSIDE a container rather than
-# from backend/.env on the host. Until ADR-0056 the two disagreed: the file said HSTS on and the
+# from backend/.env on the host. Until ADR-0041 the two disagreed: the file said HSTS on and the
 # real domain, the container ran on the .env baked into the image, and this script checked the
 # file and reported success.
 #
@@ -519,7 +519,7 @@ prod_check_config() {
         *localhost*) complaints+=("CORS_ALLOW_ORIGIN still matches localhost — set it to the real SPA origin") ;;
     esac
     # Empty is as open as the catch-all: framework.yaml then appends an empty pattern, which
-    # matches every host (FD-114). So is an empty ENTRY — a comma at either end, or two in a row —
+    # matches every host (ADR-0043). So is an empty ENTRY — a comma at either end, or two in a row —
     # which the kernel compiles to the same empty pattern. Text can only catch the spellings
     # listed here; prod_check_trusted_hosts asks the running application, after the deploy.
     case "$(value TRUSTED_HOSTS)" in
@@ -536,11 +536,11 @@ prod_check_config() {
 
     note "DEFAULT_URI=$(value DEFAULT_URI)  HSTS max-age=$(value SECURITY_HSTS_MAX_AGE)s"
     [ "$(value IMAGE_DOTENV)" = present ] \
-        && note "this image still carries its own .env (built before ADR-0056); keys missing from backend/.env fall back to it"
+        && note "this image still carries its own .env (built before ADR-0041); keys missing from backend/.env fall back to it"
     [ ${#complaints[@]} -gt 0 ] || ok "the application sees the production configuration"
 }
 
-# TRUSTED_HOSTS was read by nothing until FD-114, so the first deploy after it is the first time
+# TRUSTED_HOSTS was read by nothing until ADR-0043, so the first deploy after it is the first time
 # the value is enforced — and loopback is always allowed, so the container healthcheck and
 # /health/ready stay green however the pattern is spelled. prod_check_config can only compare
 # text. This asks the running application the two questions that matter, on loopback with a
@@ -597,7 +597,7 @@ install_prod() {
 
     # The VALUES are checked later, inside a container — that is what the application reads.
     # What only the file can tell is whether it is complete and free of secrets, because compose
-    # hands it to the container as environment (ADR-0056).
+    # hands it to the container as environment (ADR-0041).
     local complaints=() missing=() key
     while IFS= read -r key; do
         grep -qE "^${key}=" backend/.env || missing+=("$key")
@@ -605,7 +605,7 @@ install_prod() {
     # The image carries no .env, so a missing key is not a default: it is a boot failure.
     [ ${#missing[@]} -eq 0 ] \
         || complaints+=("missing, though backend/.env.example names them: ${missing[*]} — copy them over and set their production values")
-    # Production reads these three from docker/secrets/ (ADR-0050). Here they would only be
+    # Production reads these three from docker/secrets/ (ADR-0038). Here they would only be
     # exposed: everything in this file shows up in `docker inspect`.
     for key in APP_SECRET JWT_PASSPHRASE TOTP_SECRET_KEY; do
         grep -qE "^${key}=['\"]?[^'\"[:space:]]" backend/.env \
@@ -667,14 +667,14 @@ install_prod() {
 
     prod_check_trusted_hosts
 
-    # ADR-0045 read back from the running system rather than assumed. A production database
+    # ADR-0033 read back from the running system rather than assumed. A production database
     # that answers 'disposable' would let the e2e suite and the fixtures wipe it.
     local disposable
     disposable="$(compose exec -T app php -r \
         'echo (string) @file_get_contents("http://127.0.0.1:80/health/disposable");' 2>/dev/null || true)"
     case "$disposable" in
         *'"disposable":true'*) die "This database is marked DISPOSABLE." \
-            "That mark permits fixtures, db-reset and the e2e suite to destroy it (ADR-0045)." \
+            "That mark permits fixtures, db-reset and the e2e suite to destroy it (ADR-0033)." \
             "On a production database it must not exist. Remove the row from disposable_database." ;;
     esac
     ok "not marked disposable — destructive commands stay refused here"

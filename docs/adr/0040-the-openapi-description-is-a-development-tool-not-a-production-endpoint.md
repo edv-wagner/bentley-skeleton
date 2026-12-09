@@ -1,7 +1,8 @@
-# 0054. The OpenAPI description is a development tool, not a production endpoint
+# 0040. The OpenAPI description is a development tool, not a production endpoint
 
 - **Status:** accepted
 - **Date:** 2026-09-28
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0054 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context

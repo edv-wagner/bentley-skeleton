@@ -36,7 +36,8 @@
   --accent-foreground: oklch(0.21 0.006 285.885);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.985 0 0);
-  --success: oklch(0.596 0.145 163.225);
+  /* Dark enough for white text: the lighter green was under 4.5:1 with --success-foreground. */
+  --success: oklch(0.508 0.118 165.612);
   --success-foreground: oklch(0.985 0 0);
   --warning: oklch(0.769 0.188 70.08);
   --warning-foreground: oklch(0.21 0.006 285.885);
@@ -66,7 +67,8 @@
   --accent: oklch(0.274 0.006 286.033);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
+  /* Dark text on the light red, like primary/success/warning: white on it is under 3:1. */
+  --destructive-foreground: oklch(0.21 0.006 285.885);
   --success: oklch(0.696 0.17 162.48);
   --success-foreground: oklch(0.141 0.005 285.823);
   --warning: oklch(0.828 0.189 84.429);

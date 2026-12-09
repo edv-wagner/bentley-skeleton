@@ -35,7 +35,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  *
  * It walks every route, not only the ones whose controller lives in App\Api. A bundle can
  * register a route too, and its controller carries no attribute this repo controls — that is
- * how nelmio's /api/doc.json was public in production without any check noticing (ADR-0054).
+ * how nelmio's /api/doc.json was public in production without any check noticing (ADR-0040).
  * Not only under /api/: Caddy hands /api/*, /health/*, /metrics and /index.php (Symfony's /)
  * to Symfony, and access_control restricts no path, so any route Symfony registers in
  * production is answered. A third-party route either does not exist in this environment, or
@@ -95,7 +95,7 @@ final class RoutesDeclarePermissionsTest extends KernelTestCase
             .'Caddy hands /api/*, /health/*, /metrics and /index.php to Symfony, and access_control '
             .'restricts no path, so a bundle route is public in every environment it is registered in. '
             .'Register it for dev only (when@dev in config/routes/), or — if it really must be '
-            .'public — add it to INTENTIONALLY_PUBLIC with the reason (INV-11, ADR-0054).',
+            .'public — add it to INTENTIONALLY_PUBLIC with the reason (INV-11, ADR-0040).',
             implode("\n  ", $unlisted),
         ));
     }
@@ -107,7 +107,7 @@ final class RoutesDeclarePermissionsTest extends KernelTestCase
      * against it: it would stay green whatever the route walk did with bundle routes. This
      * hands the same computation a router that has one. A regression in the walk — back to an
      * App\Api-only filter, say — fails here instead of passing silently, which is exactly how
-     * /api/doc.json stayed public (ADR-0054).
+     * /api/doc.json stayed public (ADR-0040).
      */
     public function testABundleRouteIsReportedWhereverItIsMounted(): void
     {

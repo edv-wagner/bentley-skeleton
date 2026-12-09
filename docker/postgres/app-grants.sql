@@ -55,7 +55,7 @@ BEGIN
     END IF;
 
     IF NOT has_table_privilege(app, 'disposable_database', 'SELECT') THEN
-        RAISE EXCEPTION 'the application role cannot read disposable_database — /health/disposable would 500 (ADR-0045)';
+        RAISE EXCEPTION 'the application role cannot read disposable_database — /health/disposable would 500 (ADR-0033)';
     END IF;
 END
 $$;

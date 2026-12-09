@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Cookie;
 
 /**
- * The cookie names follow app.cookie_prefix (ADR-0059), and the ADR-0031 rules survive the
+ * The cookie names follow app.cookie_prefix (ADR-0042), and the ADR-0031 rules survive the
  * derivation: `__Host-` on the two Path=/ cookies, never on the scoped refresh cookie.
  */
 final class AuthCookiesTest extends TestCase

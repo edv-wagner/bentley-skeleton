@@ -126,7 +126,7 @@ jobs:
   # human's, or `workflow_run` on this workflow's completion — add a long-lived credential to
   # a repository that pins every action by SHA, or run the default branch's copy of a file the
   # pull request changing it cannot test. Publishing here makes "every merge is tagged" and
-  # "every tag has an image" the same fact (ADR-0049).
+  # "every tag has an image" the same fact (ADR-0037).
   publish:
     name: publish the image
     needs: tag
@@ -142,7 +142,7 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
 
       # No backend/.env is generated first: the image carries none. The build warms its cache
-      # from the committed template, and a deployment brings its own configuration (ADR-0056).
+      # from the committed template, and a deployment brings its own configuration (ADR-0041).
       - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
 
       - uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
@@ -176,7 +176,7 @@ jobs:
           # ignore-error, because a cache is an optimisation and a publish is not. The first
           # run of this job failed while EXPORTING the cache, after building successfully, and
           # took the push down with it: the tag existed and the image did not, which is exactly
-          # the state ADR-0049 set out to make impossible.
+          # the state ADR-0037 set out to make impossible.
           cache-from: type=gha,scope=publish
           cache-to: type=gha,mode=max,scope=publish,ignore-error=true
 

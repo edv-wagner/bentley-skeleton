@@ -5,9 +5,9 @@
 #
 # Only needs openssl + perl — no PHP, no container. Run from the repo root or anywhere under
 # it. Production does NOT run this: the operator writes backend/.env from the template, and
-# compose passes it to the containers at runtime (docs/OPERATIONS.md, ADR-0056). The image
+# compose passes it to the containers at runtime (docs/OPERATIONS.md, ADR-0041). The image
 # build does not need it either — it warms its cache from the template itself and carries no
-# .env (ADR-0056), which is why the `--placeholder` mode this script used to have is gone.
+# .env (ADR-0041), which is why the `--placeholder` mode this script used to have is gone.
 set -euo pipefail
 
 for arg in "$@"; do

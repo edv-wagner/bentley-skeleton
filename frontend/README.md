@@ -7,7 +7,7 @@ The Vue 3 single-page application. It is built and served together with the API:
 ## Content-Security-Policy
 
 In production the web server sends the SPA a Content-Security-Policy (`docker/frankenphp/Caddyfile`,
-[ADR-0061](../docs/adr/0061-spa-security-headers-are-set-by-caddy-under-a-policy-with-no-inline-code.md)),
+[ADR-0044](../docs/adr/0044-spa-security-headers-are-set-by-caddy-under-a-policy-with-no-inline-code.md)),
 and Vite in development does not, so a violation only shows in the production image. Four things
 are blocked there, and each one stops a feature without failing a build:
 

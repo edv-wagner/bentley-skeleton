@@ -114,7 +114,7 @@ final class DocumentGeneratorTest extends KernelTestCase
 
         // Filtered by the generator's own rule, not a copy of it: the inventory lists this
         // application's controllers. A bundle route is RoutesDeclarePermissionsTest's to judge
-        // (ADR-0054); held here, one listed in INTENTIONALLY_PUBLIC would fail a check that
+        // (ADR-0040); held here, one listed in INTENTIONALLY_PUBLIC would fail a check that
         // `make docs` cannot satisfy.
         foreach ($router->getRouteCollection() as $name => $route) {
             if (!EndpointInventoryGenerator::lists($route)) {

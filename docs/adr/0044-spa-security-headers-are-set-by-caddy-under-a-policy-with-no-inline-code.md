@@ -1,7 +1,8 @@
-# 0061. SPA security headers are set by Caddy, under a policy with no inline code
+# 0044. SPA security headers are set by Caddy, under a policy with no inline code
 
 - **Status:** accepted
 - **Date:** 2026-10-25
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0061 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context
@@ -11,34 +12,31 @@ The SPA is a static bundle that Caddy serves straight from `/app/public` (the `h
 `docker/frankenphp/Caddyfile`); those responses never reach PHP. For months they carried a
 `Cache-Control` header and nothing else: no Content-Security-Policy, no `nosniff`, no
 `X-Frame-Options`, no `Referrer-Policy`, no HSTS. The security audit of 30.09.2026 confirmed it
-on the production server, and the login page could be embedded in a foreign frame.
+on the production server of a project derived from this template, and the login page could be
+embedded in a foreign frame. The template had the same gap.
 
 The subscriber's comment said the SPA "gets a nonce-based policy from the web server". There was
 none. A reader trusting that comment would have believed the SPA protected.
 
-Three things in the SPA constrain the policy:
+One thing in the SPA constrains the policy: **one inline script.** `index.html` applied the
+stored theme before the first paint, inline, because anything deferred paints white first.
 
-- **One inline script.** `index.html` applied the stored theme before the first paint, inline,
-  because anything deferred paints white first.
-- **WebAssembly in a worker.** The live barcode scan runs zbar as WebAssembly in a Web Worker
-  (ADR-0057), which needs `'wasm-unsafe-eval'` and `worker-src`.
-- **The camera and `blob:` images.** The capture screens call `getUserMedia`, and the photo
-  preview is a `blob:` URL. The API's own headers forbid the camera (`camera=()`), so they
-  cannot be copied onto the SPA.
+The derived project also needed WebAssembly in a Web Worker and the camera. The template needs
+neither, so its policy leaves both out; a project that needs them adds `'wasm-unsafe-eval'`,
+`worker-src` or `camera=(self)` to the Caddyfile on purpose, and says why.
 
 ## Decision
 
 Caddy sets the SPA's security headers in the `handle` block that serves it, and the policy has
-no inline code: `script-src` is `'self' 'wasm-unsafe-eval'` and `style-src` is `'self'`, with
-`worker-src 'self'`, `img-src 'self' blob: data:`, `object-src 'none'` and
-`frame-ancestors 'none'`. Nothing is loaded from another origin.
+no inline code: `script-src` is `'self'` and `style-src` is `'self'`, with
+`img-src 'self' blob: data:`, `object-src 'none'` and `frame-ancestors 'none'`. Nothing is
+loaded from another origin.
 
 The theme script moves out of `index.html` into `frontend/public/theme-init.js`, loaded as a
 classic synchronous `<script src>` in `<head>`. It still blocks rendering, so the page does not
 flash, and no hash has to be kept in step with it.
 
-The other headers match the API's, except `Permissions-Policy`, which allows `camera=(self)`.
-HSTS follows the two settings the API uses: it is sent when `SECURITY_HSTS_ENABLED` is 1 and
+The other headers match the API's. HSTS follows the two settings the API uses: it is sent when `SECURITY_HSTS_ENABLED` is 1 and
 carries `SECURITY_HSTS_MAX_AGE`. Caddy reads them from the container's environment, which
 production fills from `backend/.env`; development leaves them unset, so `http://localhost` is
 never pinned to https.
@@ -71,8 +69,6 @@ browser against the production image and fails on any policy violation
   `.env.example` write), `true`, `on` and `yes` switch it on. Any other spelling leaves the
   SPA without HSTS while PHP, which parses booleans differently, might still send it on the
   API. The smoke compares the two and fails.
-- `'wasm-unsafe-eval'` allows WebAssembly compilation from the SPA's own origin. It does not
-  allow `eval`, but it is a wider door than the policy would otherwise have.
 - `img-src` allows `data:` although nothing in the SPA uses it today. It was kept for images
   a library may inline, and can be removed once a measurement says nothing needs it.
 - Development is not covered. Vite sends no policy and the Playwright e2e suite runs against
@@ -89,8 +85,8 @@ browser against the production image and fails on any policy violation
 - **A nonce.** A nonce needs the server to rewrite `index.html` per response. Caddy serves the
   file as is, and having PHP render it would put the SPA's entry point back on the dynamic path
   the static split exists to avoid.
-- **Copy the API's headers onto the SPA unchanged.** `camera=()` would block the capture
-  screens, and `default-src 'none'` would block the SPA altogether.
+- **Copy the API's headers onto the SPA unchanged.** `default-src 'none'` would block the SPA
+  altogether.
 - **Set the headers in the shared ingress.** It is outside this repository, so a change could
   not be reviewed or tested here, and the application would be unprotected wherever it runs
   without that ingress.

@@ -111,7 +111,7 @@ final class AuthenticationFlowTest extends ApiTestCase
 
         sort($names);
 
-        self::assertSame(['__Host-frische_at', '__Host-frische_csrf', 'frische_rt'], $names);
+        self::assertSame(['__Host-bentley_at', '__Host-bentley_csrf', 'bentley_rt'], $names);
     }
 
     public function testTokensNeverAppearInTheResponseBody(): void

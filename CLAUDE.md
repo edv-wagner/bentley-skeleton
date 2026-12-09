@@ -41,7 +41,7 @@ Generated inventories — use these to find existing code instead of writing a s
 make up                 start the dev stack (API :8080, SPA :5173)
 make migrate fixtures   apply migrations, load the demo dataset
 make db-mark-disposable declare this database throwaway — fixtures, db-reset and e2e refuse
-                        to destroy anything without it (ADR-0045)
+                        to destroy anything without it (ADR-0033)
 make check              everything CI runs except e2e — run this before you say you are done
 make fix                apply every safe automatic fix (cs-fixer, then Rector)
 make stan               PHPStan at max, including the architecture rules
@@ -140,3 +140,35 @@ recover later, and it is exactly what the next session will need.
 2. `make docs-check` passes.
 3. New endpoints have a functional test that asserts an unpermitted caller is refused.
 4. Anything security-relevant has an ADR.
+
+## Guardrails for agent sessions
+
+The rules above are enforced for agent sessions, not just described (ADR-0045). The wiring is in
+`.claude/settings.json` (deny list, `ask` for scanner allowlists, hooks); the logic is in
+`bin/claude-guards/`. Hooks take effect once Claude Code's workspace trust dialog is accepted.
+
+What is blocked, with the reason on stderr:
+
+- `ssh scp sftp rsync sudo`, also behind `bash -c`, `env`, `xargs`, `eval`, absolute paths, `$(...)`;
+- `git push` to `main`/`master`, any force, `--delete`, tags, `--no-verify`; creating or deleting tags
+  (listing is fine); `gh pr merge`, `gh release`, `gh repo`, `gh run rerun`, the `release:*` label,
+  `gh api` writes against rulesets, branch protection, secrets, hooks, releases, refs (answering an
+  inline review thread with `.../comments/<id>/replies` and the GraphQL mutations `resolveReviewThread`,
+  `unresolveReviewThread`, `addPullRequestReviewThreadReply` stay allowed);
+- changing the guardrails themselves from the shell (`>`, `tee`, `sed -i`, `cp`, `mv`, `rm`,
+  `git checkout` on `.claude/settings.json` or `bin/claude-guards/`; reading is fine). The same
+  hooks also cover the `Monitor` tool, which runs shell commands too;
+- `docker ... prune`, and `docker compose down -v` / `make down` / `make restart` on the default
+  project `bentley` (use `-p bentley-<name>`);
+- reading `.env` (not `.env.example`), `docker/secrets/`, `~/.ssh`, `~/.hermes`, and dumping the
+  environment;
+- edits that weaken a check: `markTestSkipped`, `test.skip`, `test.only`, `@phpstan-ignore`, other
+  suppressions (`eslint-disable`, `@ts-ignore`, PHPMD), a PHPStan baseline, `ignoreErrors` or a lower
+  level, deptrac `skip_violations`, `continue-on-error: true`, `|| true`, a changed retry/timeout
+  number in `playwright.config.*`, `vitest.config.*`, `vite.config.*` or `phpunit*.xml`, and a raised
+  or removed `timeout-minutes` in a workflow. A failing test is fixed by making it pass.
+
+If a command is blocked, **report the block and stop; do not work around it** (another spelling,
+a script, a different tool). A human bypasses a guard by running the command in their own shell.
+These hooks are a seatbelt for honest mistakes, not a sandbox. `make guards-test` runs the table
+that specifies them; it is part of `make check` and of the `docs` workflow in CI.

@@ -12,7 +12,7 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 
 /**
  * Stops the commands that destroy data before they start, unless the database says they may
- * (ADR-0045).
+ * (ADR-0033).
  *
  * **Why this is a listener and not a check inside the fixtures.** `doctrine:fixtures:load`
  * purges every table *before* it calls `AppFixtures::load()` — `ORMExecutor` purges, then

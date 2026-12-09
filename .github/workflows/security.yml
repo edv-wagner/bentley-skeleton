@@ -47,7 +47,7 @@ jobs:
         run: composer audit --no-interaction
 
       # High and critical advisories fail, except those accepted with an expiry date in
-      # .npm-audit-ignore — the same rule .trivyignore applies to Trivy (FD-36).
+      # .npm-audit-ignore — the same rule .trivyignore applies to Trivy.
       - name: npm audit
         working-directory: frontend
         run: npm ci && node ../bin/npm-audit.mjs
@@ -149,8 +149,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # No backend/.env is generated first: the image carries none, and the build warms its
-      # cache from the committed template (ADR-0056). This job builds the same image the publish
-      # job ships — the two differ in what they do with it, not in what is inside it (ADR-0049).
+      # cache from the committed template (ADR-0041). This job builds the same image the publish
+      # job ships — the two differ in what they do with it, not in what is inside it (ADR-0037).
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Today's date, passed into the build below as SECURITY_REFRESH.

@@ -1,7 +1,8 @@
-# 0046. Tag a version on every merge, sized by a pull request label
+# 0034. Tag a version on every merge, sized by a pull request label
 
 - **Status:** accepted
 - **Date:** 2026-09-23
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0046 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context

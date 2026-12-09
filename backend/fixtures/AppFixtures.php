@@ -51,7 +51,7 @@ final class AppFixtures extends Fixture
         // Second line of defence only, and it cannot be the first: Doctrine purges every
         // table BEFORE it calls this method, so by the time this check fails the data is
         // already gone. `RefuseDestructiveCommandsSubscriber` is what actually arrives in
-        // time (ADR-0045). This stays because a future caller may run the fixture class
+        // time (ADR-0033). This stays because a future caller may run the fixture class
         // directly, without the console command the listener watches.
         if (!$this->disposable->isMarked()) {
             throw new RuntimeException('Refusing to load fixtures: this database is not marked as disposable. Loading them would purge every table first. If this really is a throwaway database, run `make db-mark-disposable`; if it is not, check DATABASE_URL.');

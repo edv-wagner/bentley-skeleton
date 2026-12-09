@@ -80,8 +80,8 @@ final readonly class SecurityHeadersSubscriber
 
         // A JSON API renders nothing, so the strictest possible policy applies. The SPA's files
         // never pass through PHP: the web server sets their headers, with a policy of its own
-        // and no nonce — see docker/frankenphp/Caddyfile. Those differ on purpose, for instance
-        // `camera=(self)` there against `camera=()` above, because only the SPA opens the camera.
+        // and no nonce — see docker/frankenphp/Caddyfile. Those differ on purpose: the SPA runs
+        // scripts and loads its own assets, so its policy cannot be `default-src 'none'`.
         if ($this->isApiResponse($event)) {
             $headers->set(
                 'Content-Security-Policy',

@@ -22,5 +22,5 @@
 /playwright-report/
 /test-results/
 
-# Python bytecode from bin/claude-guards/ (ADR-0068)
+# Python bytecode from bin/claude-guards/ (ADR-0045)
 __pycache__/

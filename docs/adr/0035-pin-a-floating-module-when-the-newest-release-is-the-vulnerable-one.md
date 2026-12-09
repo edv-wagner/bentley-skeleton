@@ -1,12 +1,13 @@
-# 0047. Pin a floating module when the newest release is the vulnerable one
+# 0035. Pin a floating module when the newest release is the vulnerable one
 
 - **Status:** accepted
 - **Date:** 2026-09-23
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0047 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context
 
-ADR-0041 rebuilds the FrankenPHP binary with its advisory-carrying Go modules at `@latest`,
+ADR-0032 rebuilds the FrankenPHP binary with its advisory-carrying Go modules at `@latest`,
 so that "a rebuild closes tomorrow's advisory in x/crypto or grpc with nobody editing a file".
 That rests on an assumption it never states: that the newest release is the fixed one.
 
@@ -43,7 +44,7 @@ not**, naming the edit to make.
 
 ### Positive
 
-- The image scans clean again, with an empty `.trivyignore`. ADR-0041's central claim — the
+- The image scans clean again, with an empty `.trivyignore`. ADR-0032's central claim — the
   scan's answer to "are we current?" is "yes", not "yes apart from these, for reasons written
   down somewhere" — survives.
 - The pinned version is not a guess. It is the version this image shipped until the day the
@@ -57,7 +58,7 @@ not**, naming the edit to make.
 - If a future advisory affects v1.83.2 and is fixed only in 1.84+, the pin becomes the problem.
   That case is visible: the image scan goes red on the pinned version, which is the same signal
   that started this.
-- ADR-0041's rule now has an exception, so "the modules float" is no longer the whole truth.
+- ADR-0032's rule now has an exception, so "the modules float" is no longer the whole truth.
   The Dockerfile says so at the pin, and this is the record of why.
 - The `grpc-pin` job depends on two external services (the Go proxy and OSV). A network
   failure fails the job rather than passing it silently — noisy in the right direction.
@@ -65,7 +66,7 @@ not**, naming the edit to make.
 ## Alternatives rejected and why
 
 - **Leave `@latest` and accept the finding in `.trivyignore` with an expiry.** The exposure
-  argument is sound (no xDS server), but this is precisely the arrangement ADR-0041 was written
+  argument is sound (no xDS server), but this is precisely the arrangement ADR-0032 was written
   to end: a list that only grows, each entry needing re-reading, with the scan no longer able
   to say "clean" on its own.
 - **Take the fix from master (`1.85.0-dev.0.20260825072537-…`).** Unreleased code in the
@@ -73,7 +74,7 @@ not**, naming the edit to make.
   do not execute. Stability outranks a finding that is not reachable.
 - **Pin to v1.82.2.** Also patched, and further behind with nothing to gain: v1.83.2 is the
   newest release that carries the fix, and it is the one already proven here.
-- **Stop floating the modules entirely and pin all three.** Throws away what ADR-0041 bought —
+- **Stop floating the modules entirely and pin all three.** Throws away what ADR-0032 bought —
   x/crypto and kin-openapi advisories still close by rebuilding — to solve a problem only grpc
   has.
 - **Drop OpenTelemetry so grpc leaves the binary.** Removes a capability the project wants for
@@ -88,7 +89,7 @@ Cheap, and it is what removing the pin looks like: set `google.golang.org/grpc@l
 
 - `docker/frankenphp/Dockerfile` — the pin and the reason at the point of use
 - `.github/workflows/security.yml` — the `grpc-pin` job that fails when the pin is obsolete
-- ADR-0041 — the floating-module strategy this is an exception to
+- ADR-0032 — the floating-module strategy this is an exception to
 
 ## Update 2026-10-11: the grpc pin is gone
 
@@ -96,11 +97,11 @@ The `grpc-pin` job did what it was written for and failed: OSV reports nothing f
 `google.golang.org/grpc` v1.84.0, the newest release, so the pin to v1.83.2 had done its job.
 grpc floats with the other modules again (`@latest` in `GO_MODULE_UPGRADES`) and the job is
 deleted, as the reversal cost above describes. Its name, `grpc pin still needed`, comes out of
-the required checks in `.github/rulesets/main.json` and the live ruleset with it (ADR-0052): a
+the required checks in `.github/rulesets/main.json` and the live ruleset with it (ADR-0039): a
 required check whose job no longer exists never reports, and blocks every pull request. The
 first push of this change missed that, and PR #21 sat waiting on it.
 
 The rule of this ADR stays: a module is pinned again, with its own removal check, the next time
-its newest release is the vulnerable one. FD-58 plans that check for every floating module
+its newest release is the vulnerable one.  plans that check for every floating module
 rather than one.
 

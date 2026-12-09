@@ -72,7 +72,7 @@ final readonly class EndpointInventoryGenerator implements DocumentGenerator
      * bundle's route is left out on purpose. `make docs` runs in dev, where dev-only bundle
      * routes exist that production does not have (nelmio's /api/doc.json, the error preview),
      * and a bundle controller carries no #[IsGranted] to report. Whether such a route may exist
-     * at all is RoutesDeclarePermissionsTest's question, not this document's (ADR-0054).
+     * at all is RoutesDeclarePermissionsTest's question, not this document's (ADR-0040).
      */
     public static function lists(Route $route): bool
     {

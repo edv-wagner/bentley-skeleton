@@ -5,7 +5,7 @@
 
 parameters:
     # Project identity. app.name is the issuer an authenticator app shows next to the TOTP
-    # code. app.cookie_prefix names the auth cookies (ADR-0059), so changing it signs
+    # code. app.cookie_prefix names the auth cookies (ADR-0042), so changing it signs
     # everybody out once.
     app.name: 'bentley-skeleton'
     app.cookie_prefix: 'bentley'
@@ -59,7 +59,7 @@ services:
     # tests. There is deliberately no interface-per-service ceremony.
     App\Shared\Domain\Clock: '@App\Shared\Infrastructure\SystemClock'
     # The "may this data be destroyed" mark, read from the database rather than from the
-    # environment (ADR-0045). Behind a port because the answer must not come from the process
+    # environment (ADR-0033). Behind a port because the answer must not come from the process
     # that is about to do the destroying.
     App\Platform\Application\DisposableDatabaseMarker: '@App\Platform\Infrastructure\Database\DoctrineDisposableDatabaseMarker'
     App\Shared\Domain\SecretGenerator: '@App\Shared\Infrastructure\RandomSecretGenerator'
@@ -228,10 +228,10 @@ services:
             # clients that genuinely cannot hold cookies.
             $allowBearerHeader: '%env(bool:AUTH_ALLOW_BEARER_HEADER)%'
 
-# The encryption key for secrets at rest (TOTP secrets, the recognition API key) comes from
+# The encryption key for secrets at rest (the TOTP secrets) comes from
 # a mounted Docker secret in production, for the reason in framework.yaml's when@prod block.
 # A trailing newline here would change the decoded key and make every stored secret
-# unreadable, which is why `trim:` is mandatory and not a nicety (ADR-0050).
+# unreadable, which is why `trim:` is mandatory and not a nicety (ADR-0038).
 when@prod:
     services:
         App\Shared\Infrastructure\Security\SodiumSecretBox:

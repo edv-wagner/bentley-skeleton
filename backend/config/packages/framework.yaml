@@ -15,7 +15,7 @@ framework:
     # the audit and security_event rows record it.
     #
     # Named explicitly because Symfony's default reads SYMFONY_TRUSTED_PROXIES, and
-    # backend/.env has always carried TRUSTED_PROXIES — so until FD-113 the setting was read
+    # backend/.env has always carried TRUSTED_PROXIES — so until ADR-0043 the setting was read
     # by nothing and every row recorded the ingress.
     #
     # Only X-Forwarded-For. Trusting X-Forwarded-Proto/-Port/-Host would change isSecure()
@@ -27,7 +27,7 @@ framework:
     # so a forged Host cannot end up in a link or a cache key that PHP builds. What Caddy
     # serves itself (the SPA, its assets) never reaches PHP and is not checked. Named explicitly
     # for the same reason as TRUSTED_PROXIES: Symfony's default reads SYMFONY_TRUSTED_HOSTS,
-    # so until FD-114 backend/.env's TRUSTED_HOSTS was read by nothing.
+    # so until ADR-0043 backend/.env's TRUSTED_HOSTS was read by nothing.
     #
     # Loopback is always allowed: 127.0.0.1 and localhost. The callers that live in the
     # container — the healthchecks, bin/install, the deploy smoke, the operator's verify
@@ -36,7 +36,7 @@ framework:
     # Allowing them costs nothing: the ingress forwards only the real domain, and "localhost"
     # in a link helps no attacker. The cost is that a client which reaches the container can
     # pass the check with `Host: localhost`. The app publishes no ports and the ingress
-    # forwards only the real domain, so in production no outside client can (ADR-0060).
+    # forwards only the real domain, so in production no outside client can (ADR-0043).
     #
     # That covers callers on loopback ONLY. Whatever reaches the container under another name
     # gets 400 once TRUSTED_HOSTS names only the domain: a scraper on the compose bridge
@@ -53,7 +53,7 @@ framework:
 # Production reads the secret from the mounted Docker secret rather than the environment.
 # An environment variable is visible in `docker inspect` and in /proc/<pid>/environ of every
 # child process, which is the exposure docs/SECURITY.md A05 chose Docker secrets to avoid
-# (ADR-0050).
+# (ADR-0038).
 #
 # `trim:` is not cosmetic: `file:` returns the file verbatim, so a trailing newline — which
 # every editor adds — would silently become part of the secret.

@@ -86,7 +86,7 @@ migrate-down: ## Roll the last migration back (CI proves every migration is reve
 
 # Every target below that destroys data passes through this first. The mark lives in the
 # database, not in the environment, so a dev container pointed at a production DATABASE_URL
-# is refused just like production itself would be (ADR-0045).
+# is refused just like production itself would be (ADR-0033).
 db-assert-disposable:
 	$(RUN_BACKEND) $(PHP) bin/console app:database:assert-disposable
 
@@ -196,7 +196,7 @@ docs: ## Regenerate the generated inventories (docs/SERVICES.md, ENDPOINTS.md, P
 docs-check: ## Fail if any generated inventory is stale, naming the file
 	$(HOST_BACKEND) $(PHP) bin/console app:docs:generate --check
 
-# Part of `check` and of the `docs` workflow (ADR-0068): a rule that stops firing is a red test.
+# Part of `check` and of the `docs` workflow (ADR-0045): a rule that stops firing is a red test.
 guards-test: ## Test the agent guardrail hooks in bin/claude-guards/ (blocked and allowed commands)
 	python3 bin/claude-guards/test_guards.py
 
@@ -225,7 +225,7 @@ e2e: db-assert-disposable ## Playwright end-to-end suite against the running sta
 	# the tests then fail with 429 rather than the thing they were asserting. CI starts a fresh
 	# stack so Redis is already empty; locally it is not.
 	# The assertion runs before the flush, not just inside Playwright: FLUSHDB must not touch
-	# Redis on a database that is not marked disposable (ADR-0045).
+	# Redis on a database that is not marked disposable (ADR-0033).
 	-$(COMPOSE) exec -T redis redis-cli FLUSHDB > /dev/null
 	npm --prefix frontend run e2e
 

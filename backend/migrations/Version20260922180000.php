@@ -8,7 +8,7 @@ use Doctrine\DBAL\Schema\Schema;
 use Doctrine\Migrations\AbstractMigration;
 
 /**
- * The table that says a database may be destroyed (ADR-0045).
+ * The table that says a database may be destroyed (ADR-0033).
  *
  * The table is created everywhere, production included, and that is deliberate: the guard
  * reads the ROW, not the table. A production database gets the table from this migration and
@@ -19,7 +19,7 @@ use Doctrine\Migrations\AbstractMigration;
  * It is not seeded here, because a migration that marks every database it touches as
  * disposable would mark the one database that must never be.
  *
- * Singleton shape (`id = 1`), like `display_configuration` and `catalog_configuration`: there
+ * Singleton shape (`id = 1`): there
  * is one answer per database, and a table that can hold two of them invites the question of
  * which one counts.
  */
@@ -27,7 +27,7 @@ final class Version20260922180000 extends AbstractMigration
 {
     public function getDescription(): string
     {
-        return 'Create the disposable_database marker table (ADR-0045).';
+        return 'Create the disposable_database marker table (ADR-0033).';
     }
 
     public function up(Schema $schema): void

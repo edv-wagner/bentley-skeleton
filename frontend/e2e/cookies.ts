@@ -4,7 +4,7 @@ import { CSRF_COOKIE } from '../src/api/cookies'
 
 /**
  * The auth cookie names the suite inspects. The server derives them from `app.cookie_prefix`
- * (ADR-0059); the SPA's copy of the CSRF name lives in src/api/cookies.ts and is re-exported
+ * (ADR-0042); the SPA's copy of the CSRF name lives in src/api/cookies.ts and is re-exported
  * here rather than spelled out a third time.
  */
 export { CSRF_COOKIE }
@@ -21,4 +21,4 @@ export async function csrfToken(page: Page): Promise<string> {
 }
 
 /** HttpOnly: the suite sees it in Set-Cookie and in the browser context, never in document.cookie. */
-export const ACCESS_COOKIE = '__Host-frische_at'
+export const ACCESS_COOKIE = '__Host-bentley_at'

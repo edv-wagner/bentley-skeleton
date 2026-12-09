@@ -1,7 +1,7 @@
 /**
  * Opens the SPA in a real browser and fails if its Content-Security-Policy blocks anything.
  *
- * The policy is set by the web server (docker/frankenphp/Caddyfile, FD-69), so it only exists in
+ * The policy is set by the web server (docker/frankenphp/Caddyfile, ADR-0044), so it only exists in
  * the production image: Vite in development sends none, and the e2e suite runs against Vite. A
  * header assertion proves the policy is there; this proves the application still works under it.
  * A blocked script does not break the build — it silently stops a feature, and a blocked theme
@@ -19,7 +19,6 @@
  *   CSP_USER, CSP_PASSWORD
  *                  when both are set, sign in first, then open CSP_AUTH_PATHS
  *   CSP_AUTH_PATHS comma-separated paths to open signed in
- *   CSP_CAMERA     "1" gives the browser a fake camera and grants it, for the capture screens
  *
  * Run with `node scripts/csp-smoke.mjs`. Plain JavaScript on purpose: it has to run on any
  * Node that has Playwright, not only on one that can strip types.
@@ -42,12 +41,6 @@ const args = [];
 if (process.env.CSP_RESOLVE) {
     const [host, address] = process.env.CSP_RESOLVE.split("=");
     args.push(`--host-resolver-rules=MAP ${host} ${address}`);
-}
-if (process.env.CSP_CAMERA === "1") {
-    args.push(
-        "--use-fake-device-for-media-stream",
-        "--use-fake-ui-for-media-stream",
-    );
 }
 
 /** @type {string[]} */
@@ -113,9 +106,7 @@ async function open(page, path, signedIn = false) {
 
 const browser = await chromium.launch({ args });
 try {
-    const context = await browser.newContext({
-        permissions: process.env.CSP_CAMERA === "1" ? ["camera"] : [],
-    });
+    const context = await browser.newContext();
     // Dark stored before any page script runs, so that the theme script has something to apply.
     await context.addInitScript(() => {
         try {

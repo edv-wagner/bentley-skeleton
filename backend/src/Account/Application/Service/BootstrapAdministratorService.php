@@ -15,7 +15,7 @@ use Symfony\Component\Uid\Uuid;
  * There is no self-registration (ADR-0024): accounts are issued by an administrator through
  * the admin API. That leaves a fresh production installation with nobody who can issue the
  * first one — the fixtures that seed `admin` in development are removed from the production
- * image and refuse to run against an unmarked database anyway (ADR-0045).
+ * image and refuse to run against an unmarked database anyway (ADR-0033).
  *
  * So this exists, reachable only from a console command on the host. It is the one path that
  * grants ROLE_SUPER_ADMIN without a caller who already holds it, and it closes the moment it

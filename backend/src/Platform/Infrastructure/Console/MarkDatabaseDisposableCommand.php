@@ -13,7 +13,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 /**
- * Declare that the data in this database may be destroyed (ADR-0045).
+ * Declare that the data in this database may be destroyed (ADR-0033).
  *
  * The one place the mark is written, and it is a command rather than an automatic step on
  * purpose: somebody has to say it about a specific database, and that sentence is what the

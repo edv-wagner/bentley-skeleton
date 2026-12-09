@@ -1,7 +1,8 @@
-# 0052. Protect main with a ruleset of required checks
+# 0039. Protect main with a ruleset of required checks
 
 - **Status:** accepted
 - **Date:** 2026-09-28
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0052 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context
@@ -10,7 +11,7 @@ Until 2026-09-28 the repository lived under the personal account `blackburn2601`
 plan. There, private repositories get neither branch protection nor rulesets; the API answers
 403. "Never merge while CI is red or has not run" was a convention only, and it failed:
 #33 was merged on 2026-09-25 while the Actions quota was exhausted, so no workflow ever ran on
-it, including the deploy-smoke checks the PR itself introduced (FD-61).
+it, including the deploy-smoke checks the PR itself introduced.
 
 The repository now lives in the `edv-wagner` organisation on GitHub Team, where rulesets are
 available for private repositories. Two properties of the pipeline shape what the rules can be:
@@ -18,7 +19,7 @@ available for private repositories. Two properties of the pipeline shape what th
 - **Every workflow that reports a check runs on every pull request**, with no `paths` filter.
   A required check that can be skipped by a filter would leave a PR waiting forever.
 - **`release-tag.yml` pushes tags, never commits to `main`.** The version tag and the image
-  are produced from the merge commit (ADR-0046, ADR-0049), so a rule that forbids direct
+  are produced from the merge commit (ADR-0034, ADR-0037), so a rule that forbids direct
   pushes to `main` does not stand in its way.
 
 The project has one developer. A rule that requires an approving review would block every
@@ -44,7 +45,7 @@ CodeQL is not required: it skips itself on a private repository without Advanced
 
 - A pull request with a red check, or one whose checks never ran, cannot be merged. The #33
   failure mode is closed off by the platform, not by discipline.
-- A version always names the same commit. Together with the digest-pinned image (ADR-0049) a
+- A version always names the same commit. Together with the digest-pinned image (ADR-0037) a
   rollback to `vX.Y.Z` means the same thing next year as it does today.
 - The rules are versioned next to the workflows they reference.
 

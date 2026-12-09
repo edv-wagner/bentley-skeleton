@@ -4,7 +4,7 @@ name: scope
 # whether a change touches anything but documentation. If it does not, their jobs are skipped.
 #
 # Why a job-level `if` and not `paths-ignore` on the trigger: those jobs are required checks
-# (ADR-0052). A workflow that is never triggered never reports, and a required check that never
+# (ADR-0039). A workflow that is never triggered never reports, and a required check that never
 # reports blocks the pull request forever. A job skipped by its `if` reports as passed.
 #
 # Documentation is `docs/**` and any `*.md`. Nothing under test reads either; `docs.yml` still

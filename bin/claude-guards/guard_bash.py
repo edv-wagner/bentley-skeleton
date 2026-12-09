@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for the Bash tool: blocks commands an agent session must not run (ADR-0068).
+"""PreToolUse hook for the Bash tool: blocks commands an agent session must not run (ADR-0045).
 
 Input : hook JSON on stdin (.tool_name, .tool_input.command).
 Output: exit 0 = allow; exit 2 = block, one-line reason on stderr (the agent sees it).
@@ -308,7 +308,7 @@ def check_script_prepped(prepped: str, depth: int) -> None:
                     words.pop()
                 target = cmd[idx + 1] if idx + 1 < len(cmd) else ""
                 if isinstance(target, str) and protected_word(target):
-                    block(f"'{target}' belongs to the guardrails (ADR-0068); redirecting into it is not allowed. "
+                    block(f"'{target}' belongs to the guardrails (ADR-0045); redirecting into it is not allowed. "
                           "Report what needs to change and ask Sebastian")
                 continue
             words.append(x)  # type: ignore[arg-type]
@@ -446,7 +446,7 @@ def check_protected(name0: str, sub0: str, raw: list[str]) -> None:
         ok = name0 in PROTECTED_READ_OK
     if not ok:
         hit = (plain or scripty)[0]
-        block(f"'{hit if len(hit) < 60 else hit[:57] + '...'}' belongs to the guardrails (ADR-0068); agents do not change them "
+        block(f"'{hit if len(hit) < 60 else hit[:57] + '...'}' belongs to the guardrails (ADR-0045); agents do not change them "
               "through the shell either. Report what needs to change and ask Sebastian")
 
 

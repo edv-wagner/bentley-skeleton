@@ -12,7 +12,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 /**
- * Exit 0 only if this database may be destroyed (ADR-0045).
+ * Exit 0 only if this database may be destroyed (ADR-0033).
  *
  * The gate every destructive target in the Makefile passes through before it drops, purges or
  * reseeds anything. A command rather than a check inside each target, so that "am I allowed to

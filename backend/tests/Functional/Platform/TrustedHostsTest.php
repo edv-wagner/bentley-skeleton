@@ -7,7 +7,7 @@ namespace App\Tests\Functional\Platform;
 use App\Tests\Functional\ApiTestCase;
 
 /**
- * Only the configured host names reach the application (FD-114).
+ * Only the configured host names reach the application (ADR-0043).
  *
  * framework.yaml never read TRUSTED_HOSTS (Symfony's default reads SYMFONY_TRUSTED_HOSTS), so
  * any Host header was accepted: `Host: evil.example` reached the controllers and came back
@@ -25,7 +25,7 @@ final class TrustedHostsTest extends ApiTestCase
     {
         $this->json('GET', '/api/v1/auth/me', headers: ['HTTP_HOST' => 'evil.example']);
 
-        // 400, not 401: authentication never ran. Before FD-114 this was 401.
+        // 400, not 401: authentication never ran. Before ADR-0043 this was 401.
         self::assertResponseStatusCodeSame(400);
     }
 
@@ -98,7 +98,7 @@ final class TrustedHostsTest extends ApiTestCase
     public function testAForwardedHostCannotReplaceTheRealOne(): void
     {
         // The request comes from a trusted proxy (127.0.0.1, see .env.test), yet
-        // X-Forwarded-Host must not count: only X-Forwarded-For is trusted (FD-113). Otherwise
+        // X-Forwarded-Host must not count: only X-Forwarded-For is trusted (ADR-0043). Otherwise
         // a client could pass the check with the real Host and smuggle its own in this header.
         $this->json('GET', '/api/v1/auth/me', headers: [
             'HTTP_HOST' => 'app.example',

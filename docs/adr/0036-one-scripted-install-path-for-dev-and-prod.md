@@ -1,7 +1,8 @@
-# 0048. One scripted install path for dev and prod
+# 0036. One scripted install path for dev and prod
 
 - **Status:** accepted
 - **Date:** 2026-09-23
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0048 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context
@@ -15,7 +16,7 @@ person rediscovers:
 - `make up migrate` in one invocation runs the migration **on the host**, because the Makefile
   decides host-versus-container by shelling out once, when it parses the file. `up` starting
   the stack afterwards does not change a variable that was already resolved.
-- `make fixtures` refuses until the database is marked disposable (ADR-0045), and the table
+- `make fixtures` refuses until the database is marked disposable (ADR-0033), and the table
   that mark lives in comes from a migration — so the order is migrate, mark, fixtures, and any
   other order fails with a message about something else.
 - `/app/vendor` is an anonymous volume. Without `--renew-anon-volumes` a rebuild keeps
@@ -25,7 +26,7 @@ person rediscovers:
 For production it was worse than undocumented: `docs/OPERATIONS.md` described a deploy whose
 pieces did not exist. Three of them, each fatal on its own — no published image, no way for
 the application to read the secrets that were mounted for it, and no application database role
-(ADR-0049, ADR-0050). A fourth surfaced while building this: with no fixtures in production
+(ADR-0037, ADR-0038). A fourth surfaced while building this: with no fixtures in production
 and no self-registration (ADR-0024), a correct deployment produced a system nobody could log
 into.
 

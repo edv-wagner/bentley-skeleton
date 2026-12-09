@@ -87,6 +87,17 @@ counts rows the caller may not see, and "1-25 of 348" shows four.
 Paging comes from `App\Api\Shared\Request\PageRequest`, which your request DTO extends —
 `?page=` and `?perPage=` mean the same thing on every collection in the API (ADR-0019).
 
+**Search and filter in the query, never on a fetched page.** A list that loads one page and
+then filters it in the browser silently searches only that page. Put the filter in the
+QueryBuilder, before `filterToVisible()`, and let the total describe it.
+
+- **Free text** goes through `App\Shared\Domain\SearchTerm::containsPattern()`: it trims the
+  term (a value pasted from a PDF brings a trailing space) and escapes `%`, `_` and `\`, which
+  are LIKE syntax — an unescaped `50%` matches nearly every row.
+- **Figures over a whole collection** (a dashboard's counts) get their own endpoint that counts
+  in SQL — `SUM(CASE …)` after `filterToVisible()` — rather than being computed from a page.
+- **Index what the list filters and sorts on** (`add-migration.md`).
+
 ### 2b. The request DTO
 
 Add the fields and their `#[Assert\*]` constraints. Validation lives **here**, never in the

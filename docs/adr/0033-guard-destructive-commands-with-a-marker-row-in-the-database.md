@@ -1,14 +1,15 @@
-# 0045. Guard destructive commands with a marker row in the database
+# 0033. Guard destructive commands with a marker row in the database
 
 - **Status:** accepted
 - **Date:** 2026-09-22
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0045 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context
 
 The e2e suite destroys data. `make fixtures` purges every table before it writes the demo
-dataset, `make db-reset` drops the database outright, and the specs themselves record and
-remove Auslage items and change what the `viewer` account may do. That is correct for a
+dataset, `make db-reset` drops the database outright, and the specs themselves create and
+change records and change what the `viewer` account may do. That is correct for a
 scratch database and catastrophic for any other one.
 
 Which database it hits is decided by `E2E_BASE_URL` and `DATABASE_URL` — two strings a person

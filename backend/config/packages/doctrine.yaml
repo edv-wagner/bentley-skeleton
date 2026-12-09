@@ -2,7 +2,7 @@ doctrine:
     dbal:
         # No `url:` here. Production cannot use one: doctrine-bundle refuses "Setting the
         # doctrine.dbal.password option while the url one is defined", and production's
-        # password comes from a mounted file rather than from the DSN (ADR-0050). Development
+        # password comes from a mounted file rather than from the DSN (ADR-0038). Development
         # and test keep DATABASE_URL, in their own blocks at the bottom of this file.
         server_version: '18'
         charset: utf8
@@ -20,7 +20,7 @@ doctrine:
             citext: citext
 
         # `disposable_database` is created by a migration and has no entity, on purpose
-        # (ADR-0045). Two reasons it must stay unmapped, and this filter is what lets it:
+        # (ADR-0033). Two reasons it must stay unmapped, and this filter is what lets it:
         #
         #  - The fixtures purger truncates every MAPPED table. A mapped marker would be
         #    erased by the first `make fixtures`, and the second one would then refuse —

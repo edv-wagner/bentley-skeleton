@@ -31,7 +31,10 @@ git ls-files -z -- \
   ':!:*.png' ':!:*.jpg' ':!:*.ico' ':!:*.pem' ':!:composer.lock' ':!:package-lock.json' \
 | while IFS= read -r -d '' f; do
   [ -f "$f" ] || continue
-  perl -pi -e "s/\Q$OLD_NAME\E/$NEW_NAME/g; s/\b\Q$OLD_SHORT\E\b/$SHORT/g;" "$f"
+  # The short name also where `_` follows it: cookie names (`bentley_rt`), database roles
+  # (`bentley_owner`) and metric names. `\b` alone misses those, because `_` is a word
+  # character (ADR-0042).
+  perl -pi -e "s/\Q$OLD_NAME\E/$NEW_NAME/g; s/\b\Q$OLD_SHORT\E(?=_|\b)/$SHORT/g;" "$f"
 done
 
 # PLAN.md documents how the skeleton was built, not how the new project works.

@@ -19,7 +19,7 @@ use Symfony\Component\Console\Output\BufferedOutput;
  * Doctrine purges every table BEFORE it calls a fixture class, so a check inside the fixtures
  * runs after the damage. This listener is what stops the command from starting — which makes
  * these assertions the ones standing between a mistyped DATABASE_URL and a wiped database
- * (ADR-0045).
+ * (ADR-0033).
  */
 final class RefuseDestructiveCommandsSubscriberTest extends TestCase
 {

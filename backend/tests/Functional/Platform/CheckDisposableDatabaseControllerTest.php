@@ -10,7 +10,7 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 /**
- * The endpoint a test runner asks before it is allowed to destroy anything (ADR-0045).
+ * The endpoint a test runner asks before it is allowed to destroy anything (ADR-0033).
  *
  * The marker is faked rather than written, because what is under test is the translation from
  * "marked / not marked" into an answer a script can act on — and the interesting half is the

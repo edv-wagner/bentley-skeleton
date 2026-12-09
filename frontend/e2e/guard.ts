@@ -1,10 +1,10 @@
 /**
- * Refuses to run the suite against a database whose contents matter (ADR-0045).
+ * Refuses to run the suite against a database whose contents matter (ADR-0033).
  *
  * Playwright runs this once, before the first test. Nothing here asserts anything about the
  * application — it decides whether the suite is allowed to start at all.
  *
- * The suite writes: it records and removes Auslage items, and it grants and revokes a role on
+ * The suite writes: it creates and changes records, and it grants and revokes a role on
  * the `viewer` account. `make fixtures` beforehand purges every table. Against a production
  * database that is data loss, and the only thing standing between the two is an environment
  * variable — `E2E_BASE_URL` — that a person types.
@@ -22,8 +22,8 @@ const API = process.env.E2E_BASE_URL ?? 'http://localhost:8080'
 const REFUSAL = [
   `Refusing to run the e2e suite against ${API}.`,
   '',
-  'This suite destroys data: it purges tables through the fixtures, records and removes',
-  'Auslage items, and changes what the viewer account may do. It therefore runs only against',
+  'This suite destroys data: it purges tables through the fixtures, creates and changes',
+  'records, and changes what the viewer account may do. It therefore runs only against',
   'a database that has been marked disposable:',
   '',
   '    make db-mark-disposable',

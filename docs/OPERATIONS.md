@@ -30,7 +30,7 @@ compromised container can do:
 | `cap_drop: [ALL]` | `NET_BIND_SERVICE` is added back, and only because FrankenPHP binds `:80` as a non-root user |
 | `no-new-privileges` | A setuid binary cannot escalate |
 | Docker secrets | Passwords arrive as files, not environment variables — env leaks into `docker inspect`, crash dumps and child processes |
-| `env_file: ./backend/.env` | The deployment's own configuration reaches the container at runtime. The image carries no `.env`, so nothing in it can quietly decide a setting (ADR-0056) |
+| `env_file: ./backend/.env` | The deployment's own configuration reaches the container at runtime. The image carries no `.env`, so nothing in it can quietly decide a setting (ADR-0041) |
 | Resource limits | One runaway container cannot starve the host |
 | No published ports | Only the ingress is reachable |
 | Separate DB roles | The app is **not** the schema owner — see below |
@@ -47,19 +47,22 @@ Two roles, deliberately:
 Grants are applied by `bin/install prod`, not by migrations. That is a correction: this
 paragraph used to say they lived in the migration that creates each table, and exactly one
 migration grants anything — conditionally, on a setting nothing set, so it granted nothing at
-all (ADR-0050).
+all (ADR-0038).
 
 `docker/postgres/app-grants.sql` runs after every migration: a blanket DML grant on every
 table, then the append-only exception on `security_event` and the read-only exception on
 `doctrine_migration_versions`, then assertions that both exceptions held. Add an audit-like
 table and add it to that exception list — the assertion is what tells you if you forget.
 
+The role names are `DB_OWNER` and `DB_USER`; set them before the first install to choose others,
+and on every later run. `bin/install prod` records the names it used in `./.env`.
+
 ---
 
 ## First install
 
 ```bash
-git clone git@github.com:blackburn2601/bentley-skeleton.git && cd bentley-skeleton
+git clone git@github.com:edv-wagner/bentley-skeleton.git && cd bentley-skeleton
 cp backend/.env.example backend/.env    # then set the production values, listed below
 ./bin/install prod --init --version v1.2.3 --admin <your-username>
 ```
@@ -76,14 +79,14 @@ Beyond the template's defaults, `backend/.env` must set `APP_ENV=prod`,
 `docker/secrets/`. What the installer checks, and when, is described in the next section.
 
 `docker/secrets/` is then the directory to back up. Losing `jwt_private_key` signs everyone
-out; losing `totp_secret_key` makes every enrolled second factor and the stored recognition
-API key unreadable, with no way back (ADR-0029, ADR-0050).
+out; losing `totp_secret_key` makes every enrolled second factor unreadable, with no way back
+(ADR-0029, ADR-0038).
 
 ## Configuration: `backend/.env`
 
 `compose.prod.yaml` hands `backend/.env` to `app` and `migrate` as environment variables
 (`env_file`). It is the **only** source of the non-secret settings: the image carries no `.env`
-of its own (ADR-0056). Until then the container read a `.env` baked into the image at build
+of its own (ADR-0041). Until then the container read a `.env` baked into the image at build
 time and never saw this file, so production ran with HSTS off and `DEFAULT_URI` on localhost
 while `backend/.env` said otherwise.
 
@@ -110,7 +113,7 @@ What follows from that:
 | After pinning the image, **before anything is replaced** | A throwaway container of the new image (`compose run`) resolves every variable the configuration names (`lint:container --resolve-env-vars`) | Refuses, **even with `--yes`** |
 | Same moment, same container | It reads the configuration exactly as the application boots it: HSTS on, `CORS_ALLOW_ORIGIN` and `DEFAULT_URI` not on localhost, `TRUSTED_HOSTS` not open (an empty entry counts), `LOCK_DSN` set | Refuses; the running deployment is untouched |
 | After `compose up` | The same reading, from the running container | Refuses — this is the proof, not the gate |
-| After `compose up`, once ready | Asks the running application on loopback with a forced `Host` header: the host of `DEFAULT_URI` must not get 400, a made-up name must get 400 (`TRUSTED_HOSTS`, FD-114) | Refuses; the new container is already live, so fix the value and run `bin/install prod` again |
+| After `compose up`, once ready | Asks the running application on loopback with a forced `Host` header: the host of `DEFAULT_URI` must not get 400, a made-up name must get 400 (`TRUSTED_HOSTS`, ADR-0043) | Refuses; the new container is already live, so fix the value and run `bin/install prod` again |
 
 `--yes` turns each refusal into a warning, except the one about resolving variables. That one
 cannot be waved through: `compose up` replaces the `app` container *before* `migrate` runs, so
@@ -118,7 +121,7 @@ an image that cannot boot would leave nothing running. `bin/install prod --check
 file check and, on a host that has deployed before, the throwaway-container checks against the
 pinned image.
 
-**Compatibility.** An image built after ADR-0056 needs a `compose.prod.yaml` from the same
+**Compatibility.** An image built after ADR-0041 needs a `compose.prod.yaml` from the same
 version or later: an older overlay does not pass `backend/.env`, and the new image then has
 no configuration at all — `migrate` fails on the first missing variable. Update the checkout
 first, then deploy the image. The other way round works: an older image under the new overlay
@@ -168,13 +171,21 @@ rollout both versions exist at once. A destructive change is therefore two deplo
 
 Doing it in one deploy takes an outage for the duration of the rollout.
 
+### After a release that adds a permission
+
+A permission is declared in code and reaches the database only when it is synced; a new one is
+granted to nobody until somebody does that. `bin/install prod` syncs the catalogue on every
+deploy. Then assign the new permission, in the admin area, to whoever is meant to hold it. Until
+then the feature behind it is refused to everybody (403), which is the safe direction. Name the
+permission in the pull request that adds it, so the operator knows to assign it.
+
 ## Roll back
 
 The previous digest is in `.deploy-history`, recorded at the only moment anybody knows it —
 the deploy that replaced it. `bin/install prod` prints the rollback line when it finishes:
 
 ```bash
-./bin/install prod --image ghcr.io/blackburn2601/bentley-skeleton@sha256:<previous-digest>
+./bin/install prod --image ghcr.io/edv-wagner/bentley-skeleton@sha256:<previous-digest>
 ```
 
 This rolls back **code only**. Rolling a migration back is a separate, deliberate act
@@ -222,7 +233,7 @@ Files in `docker/secrets/`, never committed (`.gitignore` covers them).
 | `/health/ready` | Should this replica receive traffic? Database, cache, migration state |
 | `/metrics` | Prometheus. IP-restricted |
 
-`/metrics` is also checked against `TRUSTED_HOSTS` (FD-114). Only `127.0.0.1` and `localhost` are
+`/metrics` is also checked against `TRUSTED_HOSTS` (ADR-0043). Only `127.0.0.1` and `localhost` are
 always allowed, so a scraper that reaches the container by its compose service name sends
 `Host: app` and gets 400, although its address is in `METRICS_ALLOWED_CIDRS`. Either the scraper
 sends the public domain as its `Host`, or its name goes into the pattern:
@@ -240,7 +251,7 @@ appears in the `problem+json` error body the user saw and in the audit row. That
 to pull when someone reports a failure: ask for the request id.
 
 In production Docker hands those lines to the host's **journald** (`compose.prod.yaml`,
-FD-113), not to a per-container json file. That matters because `bin/install prod` recreates
+ADR-0043), not to a per-container json file. That matters because `bin/install prod` recreates
 the app container: with json-file its log, including the access log, was gone after every
 deploy. The journal survives it:
 
@@ -296,15 +307,15 @@ create tags, or the job fails at the push with a 403.
 ### Tags without an image
 
 Only a tag that has an image can be deployed. Two do not, and neither will get one: building the
-same commit later would publish different bytes under a version that already exists (ADR-0049).
+same commit later would publish different bytes under a version that already exists (ADR-0037).
 
 | Tag | Why there is no image |
 |---|---|
-| `v0.1.6` | The cache export failed and took the push with it (ADR-0049) |
+| `v0.1.6` | The cache export failed and took the push with it (ADR-0037) |
 | `v0.1.10` | Set by hand on 2026-09-25 while the Actions quota was exhausted; only the workflow publishes |
 
 `v0.1.7` to `v0.1.9` still serve the SPA wrongly: every deep link ends in a 404.
-Deploy `v0.1.11` or later. Images up to `v0.1.10` are under `ghcr.io/blackburn2601/bentley-skeleton`,
+Deploy `v0.1.11` or later. Images up to `v0.1.10` are under `ghcr.io/edv-wagner/bentley-skeleton`,
 from `v0.1.11` on under `ghcr.io/edv-wagner/bentley-skeleton`. To check that a tag has an image:
 
 ```bash
@@ -313,7 +324,7 @@ docker buildx imagetools inspect ghcr.io/edv-wagner/bentley-skeleton:<tag>
 
 ## Branch protection
 
-Two repository rulesets, both enforced without bypass (ADR-0052). Their definitions live in
+Two repository rulesets, both enforced without bypass (ADR-0039). Their definitions live in
 `.github/rulesets/`; after changing a file, apply it with
 `gh api -X PUT repos/edv-wagner/bentley-skeleton/rulesets/<id> --input .github/rulesets/<file>.json`.
 
@@ -336,11 +347,11 @@ never reports, and blocks every pull request.
 | Symptom | Likely cause | Check |
 |---|---|---|
 | `app` never becomes healthy | Migrations pending | `curl /health/ready` — the `migrations` check names the count |
-| `migrate` or `app` exits with `Environment variable not found: "X"` after an upgrade | A key the new template names is missing from `backend/.env` (ADR-0056) | Compare with `backend/.env.example`; `bin/install prod --check` names every missing key |
+| `migrate` or `app` exits with `Environment variable not found: "X"` after an upgrade | A key the new template names is missing from `backend/.env` (ADR-0041) | Compare with `backend/.env.example`; `bin/install prod --check` names every missing key |
 | Every request fails with `Unsupported Connection: ""` | `LOCK_DSN` is empty — a `${…}` in an env_file that compose resolved to nothing | `docker compose … exec app printenv LOCK_DSN`; `compose.prod.yaml` must set it |
-| `backend/.env` says one thing, the app does another | The container is not running on this file — an overlay from before ADR-0056, or no deploy since the edit | `docker compose … exec app printenv <KEY>`, then `bin/install prod` |
+| `backend/.env` says one thing, the app does another | The container is not running on this file — an overlay from before ADR-0041, or no deploy since the edit | `docker compose … exec app printenv <KEY>`, then `bin/install prod` |
 | 503 from every endpoint | Database unreachable | `/health/ready` `database` check; then `docker compose logs db` |
-| Every request answers 400, the healthcheck is fine | `TRUSTED_HOSTS` does not match the host the ingress forwards (FD-114). Loopback is always allowed, so the container stays healthy while every real request is refused. `bin/install prod` asks for this after the deploy; it can happen after an edit made without a deploy, or for a caller that is not the ingress (a `/metrics` scraper sends `Host: app`) | `docker compose -f compose.yaml -f compose.prod.yaml exec app printenv TRUSTED_HOSTS` against the domain — the container, not `backend/.env`, which says nothing until `bin/install prod` has run. The pattern is a regex, dots escaped, no empty entry, and the name a scraper uses belongs in it |
+| Every request answers 400, the healthcheck is fine | `TRUSTED_HOSTS` does not match the host the ingress forwards (ADR-0043). Loopback is always allowed, so the container stays healthy while every real request is refused. `bin/install prod` asks for this after the deploy; it can happen after an edit made without a deploy, or for a caller that is not the ingress (a `/metrics` scraper sends `Host: app`) | `docker compose -f compose.yaml -f compose.prod.yaml exec app printenv TRUSTED_HOSTS` against the domain — the container, not `backend/.env`, which says nothing until `bin/install prod` has run. The pattern is a regex, dots escaped, no empty entry, and the name a scraper uses belongs in it |
 | Everyone rate-limited at once | `TRUSTED_PROXIES` wrong, so every client looks like the load balancer | Compare the IP in an audit row against the real client; `security_event.ip_address` showing the ingress (`172.18.x`) for everyone is this |
 | Users logged out unexpectedly | Refresh-token reuse detection fired | `security_event` for `refresh_token_reuse` — concurrent refreshes, or a genuinely stolen token |
 | `permission denied for table security_event` | Something tried to UPDATE or DELETE an audit row | Working as designed (ADR-0012); find the caller |

@@ -7,7 +7,7 @@ namespace App\Tests\Functional\Platform;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 /**
- * The OpenAPI description is registered in dev only (ADR-0054).
+ * The OpenAPI description is registered in dev only (ADR-0040).
  *
  * The test environment loads the same route files as production apart from the when@dev
  * block, so a 404 here is the closest a unit of this suite gets to "production does not serve

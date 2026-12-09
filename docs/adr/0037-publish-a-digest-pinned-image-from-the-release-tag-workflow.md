@@ -1,7 +1,8 @@
-# 0049. Publish a digest-pinned image from the release-tag workflow
+# 0037. Publish a digest-pinned image from the release-tag workflow
 
 - **Status:** accepted
 - **Date:** 2026-09-23
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0049 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context
@@ -14,7 +15,7 @@ export APP_IMAGE=ghcr.io/OWNER/bentley-skeleton@sha256:<digest>
 
 and nothing in the repository ever produced that image. `OWNER` was a literal placeholder. The
 only production build, in `security.yml`, runs with `push: false` — it is loaded into the
-runner, scanned and discarded. ADR-0046 gave every merge a version tag, and those tags pointed
+runner, scanned and discarded. ADR-0034 gave every merge a version tag, and those tags pointed
 at nothing shippable.
 
 ## Decision
@@ -89,6 +90,6 @@ prod --image` accepts any digest-pinned reference, including one built by hand.
 ## Implemented by
 
 - `.github/workflows/release-tag.yml` — the `publish` job, and `concurrency` moved onto `tag`
-- `bin/generate-env --placeholder` — see ADR-0050 for why the published image must not carry
+- `bin/generate-env --placeholder` — see ADR-0038 for why the published image must not carry
   generated secrets
 - `bin/install` — `--version` resolves a tag to a digest and refuses anything mutable

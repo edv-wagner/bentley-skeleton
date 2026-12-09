@@ -7,7 +7,7 @@ namespace App\Acl\Application;
 use App\Acl\Domain\AclEffect;
 use App\Acl\Domain\AclEntry;
 use App\Acl\Domain\AclEntryRepository;
-use App\Acl\Domain\AclParentAware;
+use App\Shared\Domain\AclParentAware;
 use App\Acl\Domain\AclTier;
 use App\Acl\Domain\PermissionDecision;
 use App\Acl\Domain\RoleRepository;

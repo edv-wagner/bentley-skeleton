@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Table-driven test of the agent guardrail hooks (ADR-0068). Run: make guards-test
+"""Table-driven test of the agent guardrail hooks (ADR-0045). Run: make guards-test
 
 Every case is: hook, tool name + tool input, expected outcome (allow / block). The input is piped
 into the hook script exactly as Claude Code would, so no blocked command is ever executed.
@@ -105,7 +105,7 @@ block("docker system prune", "docker system prune -af --volumes", "docker volume
       "docker builder prune", "docker --context x system prune", "bash -c 'docker volume prune'", "env docker image prune", "sh -c 'docker builder prune -f'",
       "docker compose down -v", "docker compose down --volumes", "docker compose -p bentley down -v", "docker compose -f compose.yaml down -v",
       "docker-compose down -v", "COMPOSE_PROJECT_NAME=bentley docker compose down -v", "docker compose --project-name=bentley down --volumes",
-      "bash -c 'docker compose down -v'", "docker compose down --remove-orphans --volumes", "docker volume rm frische_pgdata",
+      "bash -c 'docker compose down -v'", "docker compose down --remove-orphans --volumes", "docker volume rm bentley_pgdata",
       "make down", "make restart", "env COMPOSE_PROJECT_NAME=bentley make down", "make down COMPOSE='docker compose'",
       "COMPOSE_PROJECT_NAME=bentley make restart", "bash -c 'make down'")
 
@@ -321,7 +321,7 @@ P("yaml syntax error", "bad.yml", "a: [1, 2\nb: : :", "block")
 P("yaml with a symfony tag", "ok.yaml", "a: !php/const Foo::BAR\n", "allow")
 P("plain text is not checked", "notes.txt", "def f(:", "allow")
 P("ADR reminder on a sensitive path", "backend/src/Acl/Thing.php", "<?php\necho 1;\n", "allow+ADR required")
-P("no reminder elsewhere", "backend/src/Catalog/Thing.php", "<?php\necho 1;\n", "allow-quiet")
+P("no reminder elsewhere", "backend/src/Example/Thing.php", "<?php\necho 1;\n", "allow-quiet")
 
 
 # ---- runner ------------------------------------------------------------------------------------

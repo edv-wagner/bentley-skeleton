@@ -21,7 +21,7 @@ jobs:
     name: end to end
     needs: scope
     # Fail open: skip only on an explicit "docs only". If scope itself fails, its output is
-    # empty and the job runs; a skipped required check would count as passed (ADR-0052).
+    # empty and the job runs; a skipped required check would count as passed (ADR-0039).
     if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
@@ -80,7 +80,7 @@ jobs:
           docker compose exec -T app php bin/console app:acl:sync-permissions
           # This database is created fresh for this job and deleted with it, so it may say so.
           # Nothing else in the repository marks a database; production never gets this row,
-          # which is what stops the suite from ever running against it (ADR-0045).
+          # which is what stops the suite from ever running against it (ADR-0033).
           docker compose exec -T app php bin/console app:database:mark-disposable --note="GitHub Actions e2e job"
           docker compose exec -T app php bin/console doctrine:fixtures:load --no-interaction
 
@@ -101,7 +101,7 @@ jobs:
       # only covers the API on :8080. The container runs `npm ci && npm run dev` itself, so
       # Vite answers only after the install, which takes about a minute on a cold volume.
       # Starting the suite earlier is the likely cause of every SPA test failing at its first
-      # page.goto (FD-139); if it fails here instead, the node log below shows why.
+      # page.goto; if it fails here instead, the node log below shows why.
       - name: Wait for the SPA
         run: |
           while [ "$SECONDS" -lt 180 ]; do
@@ -115,16 +115,16 @@ jobs:
           docker compose logs --tail=100 node
           exit 1
 
-      # The other half of ADR-0054: production answers 404 (deploy-smoke), the dev stack still
+      # The other half of ADR-0040: production answers 404 (deploy-smoke), the dev stack still
       # serves the description. Without this, a mistyped `when@dev` key, which the routing
       # loader skips silently, or a deleted route file would take the spec away from
       # developers with every check still green.
-      - name: The dev stack serves the OpenAPI description (ADR-0054)
+      - name: The dev stack serves the OpenAPI description (ADR-0040)
         # Fetched into a variable first: `curl | grep -q` under the runner's pipefail can fail
         # on curl's SIGPIPE once grep has already found its match.
         run: |
           spec=$(curl -fsS localhost:8080/api/doc.json) && grep -q '"openapi"' <<<"$spec" \
-            || { echo "::error::the dev stack no longer serves /api/doc.json (ADR-0054)"; exit 1; }
+            || { echo "::error::the dev stack no longer serves /api/doc.json (ADR-0040)"; exit 1; }
 
       - name: Run the suite
         working-directory: frontend

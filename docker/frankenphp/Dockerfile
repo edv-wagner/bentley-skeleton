@@ -90,7 +90,7 @@ ARG FRANKENPHP_VERSION
 # breaks compilation the BUILD fails, which is loud and ships nothing — the failure mode we
 # want. Add a module here when Trivy names one; that is a one-line change.
 #
-# A module may be pinned instead when its newest release is the vulnerable one (ADR-0047).
+# A module may be pinned instead when its newest release is the vulnerable one (ADR-0035).
 ARG GO_MODULE_UPGRADES="golang.org/x/crypto@latest google.golang.org/grpc@latest github.com/getkin/kin-openapi@latest"
 
 # Changing this re-runs the layer, so `@latest` actually re-resolves instead of being served
@@ -204,7 +204,7 @@ RUN mkdir -p /run/secrets \
          : > "/run/secrets/$s"; \
        done
 
-# The image carries no .env, and nothing in it decides the configuration (ADR-0056).
+# The image carries no .env, and nothing in it decides the configuration (ADR-0041).
 #
 # backend/.env is excluded from the build context. The warmup boots the kernel and needs a .env
 # to exist, so it gets the committed TEMPLATE for the length of this one RUN and the file is gone

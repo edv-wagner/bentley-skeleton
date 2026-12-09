@@ -9,10 +9,10 @@ use App\Tests\Functional\ApiTestCase;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
- * Behind the ingress, the client is whoever the ingress says it is (FD-113).
+ * Behind the ingress, the client is whoever the ingress says it is (ADR-0043).
  *
  * In production every request reaches the app from the shared Caddy ingress, which writes the
- * address it saw into X-Forwarded-For. Until FD-113 framework.yaml never read TRUSTED_PROXIES
+ * address it saw into X-Forwarded-For. Until ADR-0043 framework.yaml never read TRUSTED_PROXIES
  * (Symfony's default reads SYMFONY_TRUSTED_PROXIES), so getClientIp() returned the ingress for
  * everyone: every security_event row carried 172.18.0.4, and the IP-keyed rate limiter put all
  * users into one bucket.
@@ -48,7 +48,7 @@ final class ClientIpBehindIngressTest extends ApiTestCase
 
     public function testTwoClientsBehindTheSameIngressAreTwoCallers(): void
     {
-        // What the rate limiter keys on. Before FD-113 both resolved to the ingress, so one
+        // What the rate limiter keys on. Before ADR-0043 both resolved to the ingress, so one
         // client spending the login budget spent everyone's.
         self::assertSame('203.0.113.7', $this->viaIngress('203.0.113.7')->getClientIp());
         self::assertSame('203.0.113.8', $this->viaIngress('203.0.113.8')->getClientIp());

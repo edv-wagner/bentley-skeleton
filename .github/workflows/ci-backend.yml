@@ -27,7 +27,7 @@ jobs:
     name: static analysis
     needs: scope
     # Fail open: skip only on an explicit "docs only". If scope itself fails, its output is
-    # empty and the job runs; a skipped required check would count as passed (ADR-0052).
+    # empty and the job runs; a skipped required check would count as passed (ADR-0039).
     if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
@@ -104,7 +104,7 @@ jobs:
     name: tests
     needs: scope
     # Fail open: skip only on an explicit "docs only". If scope itself fails, its output is
-    # empty and the job runs; a skipped required check would count as passed (ADR-0052).
+    # empty and the job runs; a skipped required check would count as passed (ADR-0039).
     if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-latest
 

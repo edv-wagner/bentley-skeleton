@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for Edit/Write/MultiEdit: blocks weakening a check to make it go green (ADR-0068).
+"""PreToolUse hook for Edit/Write/MultiEdit: blocks weakening a check to make it go green (ADR-0045).
 
 Input : hook JSON on stdin (.tool_name, .tool_input.file_path, old_string/new_string/edits/content).
 Output: exit 0 = allow; exit 2 = block, reason on stderr.

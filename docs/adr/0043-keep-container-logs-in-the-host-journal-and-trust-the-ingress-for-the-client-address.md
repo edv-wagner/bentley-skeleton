@@ -1,12 +1,13 @@
-# 0060. Keep container logs in the host journal and trust the ingress for the client address
+# 0043. Keep container logs in the host journal and trust the ingress for the client address
 
 - **Status:** proposed
 - **Date:** 2026-10-22
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0060 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context
 
-After the PHP security release of 21.10.2026 (FD-112) the logs were checked for signs of an
+After the PHP security release of 21.10.2026 the logs were checked for signs of an
 attack. For the time before the deploy that was impossible, for two reasons.
 
 **The log did not survive the deploy.** The app writes its access log and application log as
@@ -25,7 +26,7 @@ the login budget locked out everyone. The app's Caddy logged the ingress as `cli
 **Nobody checked the Host header either.** `backend/.env` has always carried `TRUSTED_HOSTS`,
 and for the same reason it was read by nothing: `Host: evil.example` reached the controllers
 and came back 401. A forged Host is how a link the app builds ends up pointing at someone
-else's server, and how a shared cache gets poisoned (FD-114).
+else's server, and how a shared cache gets poisoned.
 
 ## Decision
 
@@ -33,7 +34,7 @@ Production containers (`app`, `db`) log to the host's journald, tagged with the 
 `framework.yaml` reads `TRUSTED_PROXIES` and trusts only `X-Forwarded-For`, and the app's
 Caddy trusts private ranges for `client_ip`, reading the header strictly right to left.
 
-`framework.yaml` also reads `TRUSTED_HOSTS` (FD-114): a request whose Host matches none of the
+`framework.yaml` also reads `TRUSTED_HOSTS`: a request whose Host matches none of the
 patterns is answered with 400 before any controller runs. `127.0.0.1` and `localhost` are
 appended to the operator's patterns and always allowed, because the container healthcheck,
 `bin/install`, the deploy smoke and the verify script ask the container on loopback while the

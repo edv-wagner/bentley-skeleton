@@ -28,7 +28,7 @@ use Symfony\Component\HttpFoundation\Cookie;
  * In development the Vite proxy provides that; a genuinely separate SPA domain needs the
  * Bearer-header mode instead.
  *
- * The names derive from `app.cookie_prefix` (ADR-0059). Every reader asks this class for them
+ * The names derive from `app.cookie_prefix` (ADR-0042). Every reader asks this class for them
  * instead of spelling them out, so the prefix lives in one parameter rather than in a dozen
  * string literals.
  */

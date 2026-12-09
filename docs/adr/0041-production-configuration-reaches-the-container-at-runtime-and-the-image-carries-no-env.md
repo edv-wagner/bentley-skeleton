@@ -1,7 +1,8 @@
-# 0056. Production configuration reaches the container at runtime and the image carries no .env
+# 0041. Production configuration reaches the container at runtime and the image carries no .env
 
 - **Status:** accepted
 - **Date:** 2026-10-02
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0056 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context
@@ -19,7 +20,7 @@ from every response, `TRUSTED_HOSTS='^.*$'`, CORS on localhost, `DEFAULT_URI=htt
 The installer meanwhile reported "backend/.env looks like a production configuration" — a check
 of a file that had no effect.
 
-The deploy-smoke rehearsal (ADR-0048) was green throughout, and could not have been anything
+The deploy-smoke rehearsal (ADR-0036) was green throughout, and could not have been anything
 else: it built the image first, edited `backend/.env` afterwards and let the installer check
 the edited file. It rehearsed precisely the gap.
 
@@ -55,7 +56,7 @@ image carries no `.env`.
 - What compose would resolve differently from Symfony is set in the overlay itself (`REDIS_URL`,
   `LOCK_DSN`), and `DATABASE_URL` is emptied there rather than reset. The overlay's
   `environment:` wins over the env_file, which keeps topology and secret paths out of the
-  operator's file. Secrets stay in files (ADR-0050).
+  operator's file. Secrets stay in files (ADR-0038).
 - `bin/install prod` checks what the application sees, not the file. Before anything is
   replaced, a throwaway container of the new image (`compose run`) runs
   `lint:container --resolve-env-vars` — every variable the configuration names must exist and
@@ -145,4 +146,4 @@ failure on a missing key, which is the point of this record.
 - `backend/src/Api/Listener/SecurityHeadersSubscriber.php` — `SECURITY_HSTS_MAX_AGE`, no `preload`
 - `.github/workflows/deploy-smoke.yml` — the read-back assertions and the refusal probe
 - `docs/OPERATIONS.md` — "Configuration: backend/.env" and "HSTS: roll it out in steps"
-- Related: ADR-0028 (the template), ADR-0048 (the rehearsal), ADR-0050 (secrets from files)
+- Related: ADR-0028 (the template), ADR-0036 (the rehearsal), ADR-0038 (secrets from files)

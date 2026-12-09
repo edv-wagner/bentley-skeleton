@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UsersRound } from 'lucide-vue-next'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import {
   createGroup,
@@ -13,7 +13,7 @@ import {
   type AdminGroup,
 } from '@/api/admin/groups'
 import { listRoles, type AdminRole } from '@/api/admin/roles'
-import { listUsers, type AdminUser } from '@/api/admin/users'
+import { listUsers } from '@/api/admin/users'
 import ConfirmDialog from '@/components/data/ConfirmDialog.vue'
 import DataTable, { type Column } from '@/components/data/DataTable.vue'
 import { Badge } from '@/components/ui/badge'
@@ -49,9 +49,8 @@ const canDelete = usePermission('group.delete')
 
 const { items, loading, error, load } = usePaginatedResource<AdminGroup>(() => listGroups())
 
-/** Both pickers degrade to empty rather than failing the page when the caller lacks the read. */
+/** The role picker degrades to empty rather than failing the page when the caller lacks the read. */
 const roles = ref<AdminRole[]>([])
-const users = ref<AdminUser[]>([])
 
 onMounted(async () => {
   await load()
@@ -60,12 +59,6 @@ onMounted(async () => {
     roles.value = (await listRoles()).items
   } catch {
     roles.value = []
-  }
-
-  try {
-    users.value = (await listUsers({ perPage: 100 })).items
-  } catch {
-    users.value = []
   }
 })
 
@@ -106,7 +99,8 @@ async function submitEdit(): Promise<void> {
   if (!group) return
 
   const saved = await run(
-    () => updateGroup(group.id, editForm.value.name.trim(), editForm.value.description.trim() || null),
+    () =>
+      updateGroup(group.id, editForm.value.name.trim(), editForm.value.description.trim() || null),
     'Die Gruppe wurde gespeichert.',
   )
 
@@ -134,7 +128,14 @@ async function submitRoles(): Promise<void> {
   const group = editingRoles.value
   if (!group) return
 
-  if ((await run(() => setGroupRoles(group.id, selectedRoles.value), `${group.name} wurde aktualisiert.`)).ok) {
+  if (
+    (
+      await run(
+        () => setGroupRoles(group.id, selectedRoles.value),
+        `${group.name} wurde aktualisiert.`,
+      )
+    ).ok
+  ) {
     editingRoles.value = null
     await load()
   }
@@ -146,6 +147,88 @@ const memberFilter = ref('')
 
 const membersLoading = ref(false)
 
+/** How many users one search shows. Narrow the search to reach the rest. */
+const MEMBER_SEARCH_LIMIT = 50
+
+/**
+ * Every username this dialog has seen — current members and search hits alike — keyed by id.
+ *
+ * The user list is searched on the server now, so a search returns at most one page of hits
+ * and a ticked member need not be among them. Saving REPLACES the membership, so the selected
+ * members are rendered from this directory, never only from the latest search: each one stays
+ * visible and ticked whatever was typed, and the save sends exactly what the admin sees.
+ */
+const knownUsers = ref(new Map<string, string>())
+const searchHits = ref<string[]>([])
+const searchTotal = ref(0)
+const usersUnavailable = ref(false)
+
+function remember(users: { id: string; username: string }[]): void {
+  const next = new Map(knownUsers.value)
+  for (const user of users) next.set(user.id, user.username)
+  knownUsers.value = next
+}
+
+/**
+ * The users this dialog keeps on screen whatever the search: the members it opened with, then
+ * everyone the admin has ticked or un-ticked since. Pinned by "touched in this dialog", not by
+ * "currently ticked" — an un-ticked member is exactly the person the save is about to drop, so
+ * the admin must still see them, and be able to tick them again, without searching.
+ */
+const pinned = ref<string[]>([])
+
+/**
+ * The order the rows are drawn in. It is arranged when the members load and when a search
+ * answers, and never by a toggle: a click only flips a box. Reordering on every toggle moved
+ * the row under the pointer, so a second click at the same spot ticked someone else — and
+ * group members inherit the group's roles.
+ */
+const rowOrder = ref<string[]>([])
+
+function arrangeRows(): void {
+  rowOrder.value = [
+    ...pinned.value,
+    ...searchHits.value.filter((id) => !pinned.value.includes(id)),
+  ]
+}
+
+const memberRows = computed(() =>
+  rowOrder.value.map((id) => ({ id, username: knownUsers.value.get(id) ?? id })),
+)
+
+let memberSearchRequest = 0
+
+async function searchUsers(): Promise<void> {
+  const current = ++memberSearchRequest
+
+  try {
+    const result = await listUsers({
+      q: memberFilter.value.trim() || undefined,
+      perPage: MEMBER_SEARCH_LIMIT,
+    })
+    if (current !== memberSearchRequest) return
+    remember(result.items)
+    searchHits.value = result.items.map((user) => user.id)
+    searchTotal.value = result.total
+    usersUnavailable.value = false
+  } catch {
+    if (current !== memberSearchRequest) return
+    searchHits.value = []
+    searchTotal.value = 0
+    usersUnavailable.value = true
+  }
+  arrangeRows()
+}
+
+let memberSearchDebounce: ReturnType<typeof setTimeout> | undefined
+watch(memberFilter, () => {
+  if (!editingMembers.value || membersLoading.value) return
+  clearTimeout(memberSearchDebounce)
+  memberSearchDebounce = setTimeout(() => void searchUsers(), 250)
+})
+
+onUnmounted(() => clearTimeout(memberSearchDebounce))
+
 /**
  * Open the picker with the current membership already ticked.
  *
@@ -156,28 +239,37 @@ async function startMembers(group: AdminGroup): Promise<void> {
   editingMembers.value = group
   memberFilter.value = ''
   selectedMembers.value = []
+  searchHits.value = []
+  pinned.value = []
+  rowOrder.value = []
   membersLoading.value = true
 
   try {
-    const [everyone, current] = await Promise.all([
-      listUsers({ perPage: 100 }),
-      listGroupMembers(group.id),
-    ])
-    users.value = everyone.items
+    const current = await listGroupMembers(group.id)
+    remember(current.items)
     selectedMembers.value = current.items.map((member) => member.id)
+    pinned.value = [...current.items]
+      .sort((a, b) => a.username.localeCompare(b.username))
+      .map((member) => member.id)
+    arrangeRows()
   } catch (error) {
     // Never leave the dialog open with an empty selection it might save over the top of.
     editingMembers.value = null
     toast.fromError(error, 'Die aktuellen Mitglieder konnten nicht geladen werden.')
+    return
   } finally {
     membersLoading.value = false
   }
+
+  await searchUsers()
 }
 
 function toggleMember(id: string): void {
   selectedMembers.value = selectedMembers.value.includes(id)
     ? selectedMembers.value.filter((m) => m !== id)
     : [...selectedMembers.value, id]
+  // Pinned for the NEXT search; the rows on screen stay exactly where they are.
+  if (!pinned.value.includes(id)) pinned.value = [...pinned.value, id]
 }
 
 async function submitMembers(): Promise<void> {
@@ -215,8 +307,8 @@ async function confirmDelete(): Promise<void> {
         <h1 class="text-2xl font-semibold tracking-tight">Gruppen</h1>
         <p class="text-sm text-muted-foreground">
           Eine Gruppe macht „die Leute in diesem Team“ zu einem einzigen Subjekt. Hier angehängte
-          Rollen erbt jedes Mitglied — wer einer Gruppe hinzugefügt wird, erhält also alles, was
-          sie trägt.
+          Rollen erbt jedes Mitglied — wer einer Gruppe hinzugefügt wird, erhält also alles, was sie
+          trägt.
         </p>
       </div>
       <Button v-if="canCreate" @click="createOpen = true"><Plus /> Neue Gruppe</Button>
@@ -280,7 +372,9 @@ async function confirmDelete(): Promise<void> {
       <DialogContent class="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Neue Gruppe</DialogTitle>
-          <DialogDescription>Rollen und Mitglieder hängen Sie nach dem Anlegen an.</DialogDescription>
+          <DialogDescription
+            >Rollen und Mitglieder hängen Sie nach dem Anlegen an.</DialogDescription
+          >
         </DialogHeader>
         <form id="create-group" class="space-y-3" @submit.prevent="submitCreate">
           <div class="space-y-1.5">
@@ -307,8 +401,8 @@ async function confirmDelete(): Promise<void> {
         <DialogHeader>
           <DialogTitle>{{ editing?.name }} bearbeiten</DialogTitle>
           <DialogDescription>
-            Ein Gruppenname darf korrigiert werden — anders als bei einem Rollennamen gleicht
-            nichts im Code darauf ab.
+            Ein Gruppenname darf korrigiert werden — anders als bei einem Rollennamen gleicht nichts
+            im Code darauf ab.
           </DialogDescription>
         </DialogHeader>
         <form id="edit-group" class="space-y-3" @submit.prevent="submitEdit">
@@ -330,7 +424,10 @@ async function confirmDelete(): Promise<void> {
       </DialogContent>
     </Dialog>
 
-    <Dialog :open="editingRoles !== null" @update:open="(o: boolean) => !o && (editingRoles = null)">
+    <Dialog
+      :open="editingRoles !== null"
+      @update:open="(o: boolean) => !o && (editingRoles = null)"
+    >
       <DialogContent class="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Rollen von {{ editingRoles?.name }}</DialogTitle>
@@ -382,14 +479,14 @@ async function confirmDelete(): Promise<void> {
 
         <Input
           v-model="memberFilter"
-          placeholder="Nach Benutzername filtern"
-          aria-label="Mitglieder filtern"
+          placeholder="Benutzer suchen"
+          aria-label="Benutzer suchen"
           :disabled="membersLoading"
         />
 
         <div class="max-h-80 space-y-1 overflow-y-auto">
           <label
-            v-for="user in users.filter((u) => u.username.includes(memberFilter))"
+            v-for="user in memberRows"
             :key="user.id"
             class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
           >
@@ -401,14 +498,20 @@ async function confirmDelete(): Promise<void> {
             />
             {{ user.username }}
           </label>
-          <p v-if="users.length === 0" class="text-sm text-muted-foreground">
+          <p v-if="usersUnavailable" class="text-sm text-muted-foreground">
             Es konnten keine Benutzer geladen werden. Dafür wird die Berechtigung
             <code>user.read</code> benötigt.
+          </p>
+          <p v-else-if="searchTotal > searchHits.length" class="px-2 text-xs text-muted-foreground">
+            {{ searchHits.length }} von {{ searchTotal }} Treffern — Suche eingrenzen, um weitere zu
+            finden.
           </p>
         </div>
 
         <DialogFooter>
-          <Button variant="outline" :disabled="busy" @click="editingMembers = null">Abbrechen</Button>
+          <Button variant="outline" :disabled="busy" @click="editingMembers = null"
+            >Abbrechen</Button
+          >
           <Button :disabled="busy" @click="submitMembers">
             {{ busy ? 'Bitte warten…' : 'Mitglieder speichern' }}
           </Button>

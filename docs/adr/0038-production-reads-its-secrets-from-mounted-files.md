@@ -1,7 +1,8 @@
-# 0050. Production reads its secrets from mounted files
+# 0038. Production reads its secrets from mounted files
 
 - **Status:** accepted
 - **Date:** 2026-09-23
+- **Origin:** decided in frische-doku, a project derived from this template (ADR-0050 there), and carried back. Its incidents and dates are that project's.
 - **Deciders:** Sebastian Wagner
 
 ## Context
@@ -49,7 +50,7 @@ in, which cannot work unless the mounted password reached the driver.
 
 Both had been in the file since it was written. Neither could have been found by reading it,
 and both are one command away from being obvious — which is the argument for the rehearsal in
-ADR-0048 rather than for more careful reading.
+ADR-0036 rather than for more careful reading.
 
 ## Decision
 
@@ -96,7 +97,7 @@ stored secret becomes unreadable. The installer writes with `printf '%s'`, so bo
   directory is the thing to back up, which `bin/install` says on every deploy.
 - `when@prod` blocks mean the production configuration differs from what a developer runs, so a
   mistake there shows up only in production or in the smoke rehearsal. That rehearsal exists
-  because of this (ADR-0048).
+  because of this (ADR-0036).
 - The `.pgpass` lines are wildcarded on host, port and database. That is deliberate — renaming
   any of them must not silently break authentication — but it does mean the file authenticates
   that role anywhere it is used.

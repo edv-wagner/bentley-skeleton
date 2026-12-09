@@ -58,7 +58,7 @@ describe('api client', () => {
     // The __Host- prefix requires Secure and Path=/; a DOM implementation that enforces the
     // prefix rules will silently drop the cookie otherwise — which is the same reason the
     // real cookies are set that way (ADR-0002).
-    document.cookie = '__Host-frische_csrf=csrf-value-123; path=/; secure'
+    document.cookie = '__Host-bentley_csrf=csrf-value-123; path=/; secure'
     vi.mocked(fetch).mockResolvedValue(jsonResponse(200, {}))
 
     await api.post('/api/v1/thing', { a: 1 })
@@ -189,7 +189,7 @@ describe('api client', () => {
   })
 
   it('sends a PUT with its body, the CSRF header and cookies', async () => {
-    document.cookie = '__Host-frische_csrf=put-token; path=/; secure'
+    document.cookie = '__Host-bentley_csrf=put-token; path=/; secure'
     const fetchMock = vi.fn().mockResolvedValue(new Response('{"ok":true}', { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 

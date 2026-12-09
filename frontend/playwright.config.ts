@@ -10,7 +10,7 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: './e2e',
   // Runs before the first test and aborts the whole suite unless the target database says it
-  // is disposable (ADR-0045). The suite destroys data; this is what keeps it off a database
+  // is disposable (ADR-0033). The suite destroys data; this is what keeps it off a database
   // where that matters.
   globalSetup: './e2e/guard.ts',
   fullyParallel: false, // Shared database; parallel workers would race on fixture state.

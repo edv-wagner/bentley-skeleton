@@ -11,14 +11,14 @@ services:
     # tomorrow, so a "rollback" to a tag is not guaranteed to be a rollback at all.
     image: ${APP_IMAGE:?set APP_IMAGE to a digest-pinned reference}
     build: !reset null
-    # The deployment's configuration, read at runtime (ADR-0056). The image carries no .env of
+    # The deployment's configuration, read at runtime (ADR-0041). The image carries no .env of
     # its own, so this file is the ONLY source of the non-secret settings — HSTS, CORS,
     # DEFAULT_URI and the rest — and a key missing here fails the boot instead of falling back.
     # Before this, the container read the .env baked into the image and never saw this file.
     #
     # The block below wins over it for every key both name: that is what keeps the topology and
     # the secret paths in this file rather than in an operator's hands. No secrets in
-    # backend/.env: everything in it is visible in `docker inspect` (ADR-0050).
+    # backend/.env: everything in it is visible in `docker inspect` (ADR-0038).
     env_file:
       - ./backend/.env
     environment:
@@ -27,7 +27,7 @@ services:
       XDEBUG_MODE: off
       # Discrete connection parameters instead of DATABASE_URL, so the password can come from
       # the mounted secret: doctrine-bundle refuses an explicit password while a url is set,
-      # and the credential must not sit in a DSN that `docker inspect` prints (ADR-0050).
+      # and the credential must not sit in a DSN that `docker inspect` prints (ADR-0038).
       # Emptied, not `!reset`: a reset only removes compose.yaml's value, and the env_file
       # above would put the template's development DSN straight back.
       DATABASE_URL: ""
@@ -97,7 +97,7 @@ services:
     # journald, not json-file: json-file keeps the log per container, so every
     # `bin/install prod` (which recreates the container) threw away the access log of
     # everything before it. The host journal is persistent and survives that; `docker logs`
-    # still works, and retention is journald's (FD-113). Read old lines with
+    # still works, and retention is journald's (ADR-0043). Read old lines with
     # `journalctl CONTAINER_NAME=<name>` or `journalctl -t <name>`.
     logging:
       driver: journald
@@ -120,7 +120,7 @@ services:
     # The same configuration as the app, for the same reason: this container boots the whole
     # prod kernel, and with no .env in the image it has nothing else to boot from. A missing key
     # fails it — but compose has replaced the app container by then, so that is already an
-    # outage. bin/install resolves the configuration in a throwaway container first (ADR-0056).
+    # outage. bin/install resolves the configuration in a throwaway container first (ADR-0041).
     env_file:
       - ./backend/.env
     environment:
@@ -199,7 +199,7 @@ services:
     # journald, not json-file: json-file keeps the log per container, so every
     # `bin/install prod` (which recreates the container) threw away the access log of
     # everything before it. The host journal is persistent and survives that; `docker logs`
-    # still works, and retention is journald's (FD-113). Read old lines with
+    # still works, and retention is journald's (ADR-0043). Read old lines with
     # `journalctl CONTAINER_NAME=<name>` or `journalctl -t <name>`.
     logging:
       driver: journald
@@ -232,11 +232,16 @@ services:
     profiles: ["backup"]
     image: postgres:18-alpine
     entrypoint: ["/bin/sh", "-c"]
-    command: >
-      'PGPASSWORD="$$(cat /run/secrets/db_owner_password)"
-       pg_dump --format=custom --compress=9
-       --file=/backups/bentley-$$(date +%Y%m%dT%H%M%SZ).dump
-       "postgresql://${DB_OWNER:-bentley_owner}@db:5432/${DB_NAME:-bentley}"'
+    # One line for sh -c, so PGPASSWORD is set for pg_dump alone. Every continuation line sits
+    # at the same indentation on purpose: in a folded block, a line indented further keeps its
+    # line break, and this used to reach the shell as four separate commands — pg_dump ran
+    # with no target and no password, and the backup never worked.
+    command:
+      - >-
+        PGPASSWORD="$$(cat /run/secrets/db_owner_password)"
+        pg_dump --format=custom --compress=9
+        --file=/backups/bentley-$$(date +%Y%m%dT%H%M%SZ).dump
+        "postgresql://${DB_OWNER:-bentley_owner}@db:5432/${DB_NAME:-bentley}"
     environment:
       # Nothing here: the password is read inside the container, below. PGPASSFILE would be
       # the obvious choice and does not work — Docker mounts secrets world-readable (0644 on
@@ -259,7 +264,7 @@ services:
 # that exists. Every one holds a bare value, read either by Postgres itself or through
 # %env(trim:file:...)%. docker/secrets/ is gitignored except .gitkeep, and it is the directory
 # to back up: losing jwt_private_key logs everyone out, losing totp_secret_key makes every
-# stored TOTP factor and the recognition API key unreadable (ADR-0029).
+# stored TOTP factor unreadable (ADR-0029).
 secrets:
   db_password:
     file: ./docker/secrets/db_password

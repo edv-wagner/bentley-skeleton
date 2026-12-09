@@ -11,7 +11,7 @@
 
 backend/.env.local
 backend/.env.*.local
-# The image carries no environment file (ADR-0056). Production passes backend/.env to the
+# The image carries no environment file (ADR-0041). Production passes backend/.env to the
 # container at runtime; the build warms its cache from the committed .env.example instead. This
 # also means a local build can never bake a developer's real secrets into an image.
 backend/.env

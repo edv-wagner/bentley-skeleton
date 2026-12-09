@@ -10,7 +10,7 @@
 
 	# Production sits behind the shared Caddy ingress, which overwrites X-Forwarded-For with
 	# the address it saw. Trusting private ranges (the ingress is on the compose network) makes
-	# `client_ip` in the access log that real address instead of the ingress (FD-113). Strict
+	# `client_ip` in the access log that real address instead of the ingress (ADR-0043). Strict
 	# reads X-Forwarded-For right to left, so a client-supplied prefix cannot win. The app
 	# publishes no ports, so nothing but the ingress can reach this listener in production.
 	servers {
@@ -55,23 +55,24 @@
 
 	handle {
 		# The SPA's security headers. Static files never reach PHP, so SecurityHeadersSubscriber
-		# does not see them and these are set here instead (FD-69, ADR-0061). They are not the
-		# API's headers copied over: the API sends `camera=()` and `default-src 'none'`, while the
-		# SPA opens the camera and runs scripts.
+		# does not see them and these are set here instead (ADR-0044). They are not the
+		# API's headers copied over: the API sends `default-src 'none'`, while the SPA runs scripts
+		# and loads its own stylesheet, fonts and images.
 		#
 		# script-src has no 'unsafe-inline': the theme script is a file (public/theme-init.js).
-		# 'wasm-unsafe-eval' and worker-src are for the live barcode scan, zbar compiled to
-		# WebAssembly in a Web Worker (ADR-0057). img-src has blob: for the photo preview. The
-		# policy loads nothing from another origin, so connect-src and the rest stay on 'self'.
+		# There is no 'wasm-unsafe-eval' and no worker-src: a feature that needs WebAssembly or a
+		# Web Worker adds them here, deliberately. img-src has blob: and data: for previews a screen
+		# builds in the browser. The policy loads nothing from another origin, so connect-src and
+		# the rest stay on 'self'.
 		# style-src has no 'unsafe-inline' either: measured with menus, dialogs and every route
 		# open, nothing in the SPA needs it (styles come from the bundle's stylesheet, and the
 		# UI library positions elements through the CSSOM, which a policy does not block).
 		header {
-			Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 			X-Content-Type-Options nosniff
 			X-Frame-Options DENY
 			Referrer-Policy strict-origin-when-cross-origin
-			Permissions-Policy "accelerometer=(), autoplay=(), camera=(self), display-capture=(), encrypted-media=(), fullscreen=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), usb=(), xr-spatial-tracking=()"
+			Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), usb=(), xr-spatial-tracking=()"
 			Cross-Origin-Opener-Policy same-origin
 		}
 
