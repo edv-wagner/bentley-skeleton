@@ -6,10 +6,10 @@
 with rotating refresh tokens, a per-object ACL, and an architecture enforced by tooling rather than
 convention.
 
-[![ci-backend](https://github.com/blackburn2601/bentley-skeleton/actions/workflows/ci-backend.yml/badge.svg?branch=main)](https://github.com/blackburn2601/bentley-skeleton/actions/workflows/ci-backend.yml)
-[![ci-frontend](https://github.com/blackburn2601/bentley-skeleton/actions/workflows/ci-frontend.yml/badge.svg?branch=main)](https://github.com/blackburn2601/bentley-skeleton/actions/workflows/ci-frontend.yml)
-[![architecture](https://github.com/blackburn2601/bentley-skeleton/actions/workflows/architecture.yml/badge.svg?branch=main)](https://github.com/blackburn2601/bentley-skeleton/actions/workflows/architecture.yml)
-[![CodeQL](https://github.com/blackburn2601/bentley-skeleton/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/blackburn2601/bentley-skeleton/actions/workflows/codeql.yml)
+[![ci-backend](https://github.com/edv-wagner/bentley-skeleton/actions/workflows/ci-backend.yml/badge.svg?branch=main)](https://github.com/edv-wagner/bentley-skeleton/actions/workflows/ci-backend.yml)
+[![ci-frontend](https://github.com/edv-wagner/bentley-skeleton/actions/workflows/ci-frontend.yml/badge.svg?branch=main)](https://github.com/edv-wagner/bentley-skeleton/actions/workflows/ci-frontend.yml)
+[![architecture](https://github.com/edv-wagner/bentley-skeleton/actions/workflows/architecture.yml/badge.svg?branch=main)](https://github.com/edv-wagner/bentley-skeleton/actions/workflows/architecture.yml)
+[![CodeQL](https://github.com/edv-wagner/bentley-skeleton/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/edv-wagner/bentley-skeleton/actions/workflows/codeql.yml)
 ![PHP](https://img.shields.io/badge/PHP-8.5-777bb4)
 ![Symfony](https://img.shields.io/badge/Symfony-7.4-000000)
 ![Vue](https://img.shields.io/badge/Vue-3.5-42b883)
