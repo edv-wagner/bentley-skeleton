@@ -8,12 +8,12 @@
 #
 # One variable for both on purpose. We compile our own frankenphp binary (stage 3) and run it
 # against the base image's libphp (stage 4), so the two must come from the same release — a
-# binary built against PHP 8.5.9 headers loaded against a different libphp is exactly the kind
-# of breakage that shows up as a segfault under load rather than a build error. The floating
-# `php8.5` tag would have let those drift apart silently the day upstream ships 1.13.
+# binary built against one PHP release's headers loaded against a different libphp is exactly
+# the kind of breakage that shows up as a segfault under load rather than a build error. The
+# floating `php8.5` tag would let those drift apart silently on any upstream release.
 #
 # Bumping this is a deliberate, verifiable act: change it, rebuild, run the suite (ADR-0032).
-ARG FRANKENPHP_VERSION=1.12.7
+ARG FRANKENPHP_VERSION=1.14.1
 
 # ---------------------------------------------------------------- 1. PHP dependencies
 FROM composer:2 AS vendor
@@ -61,16 +61,18 @@ RUN npm run build
 #
 # Why this exists at all: everything Trivy flagged on `usr/local/bin/frankenphp` is a Go
 # module COMPILED INTO the upstream binary — six HIGH/CRITICAL findings across x/crypto, grpc
-# and kin-openapi. The `apt-get upgrade` in the next stage cannot reach them, and neither can
-# a newer tag: `php8.5`, `1.12.7-php8.5` and `1-php8.5` are one digest, and upstream ships its
-# releases against whatever modules were current when it cut them. So the choice was to accept
-# them with an expiry date forever, or to rebuild the binary. This rebuilds it (ADR-0032).
+# and kin-openapi. The `apt-get upgrade` in the next stage cannot reach them, and neither could
+# a newer tag: when this stage was written, `php8.5`, `1.12.7-php8.5` and `1-php8.5` were one
+# digest, and upstream ships its releases against whatever modules were current when it cut
+# them. So the choice was to accept them with an expiry date forever, or to rebuild the binary.
+# This rebuilds it (ADR-0032).
 #
 # The builder image is the upstream `builder` stage: it already carries the full frankenphp
 # source at /go/src/app, the Go toolchain, libphp, the watcher library and the CGO_* flags the
 # link needs. We change nothing about the build except the module versions — the resulting
-# binary reports the same FrankenPHP, PHP and Caddy versions and exposes an IDENTICAL Caddy
-# module set (146 modules, checksum-compared) and PHP extension list.
+# binary reports the same FrankenPHP, PHP and Caddy versions as the upstream binary of the same
+# release and exposes an IDENTICAL Caddy module set (compare on each bump, see ADR-0032) and
+# PHP extension list.
 FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-builder-php8.5 AS frankenphp-src
 
 # Re-declared to bring the global ARG into this stage. A global ARG reaches `FROM` lines but
@@ -93,9 +95,17 @@ ARG GO_MODULE_UPGRADES="golang.org/x/crypto@latest google.golang.org/grpc@latest
 # from a cached layer that pinned itself the day it was first built. CI passes the date.
 ARG SECURITY_REFRESH=0
 
+# The Go standard library is compiled into the binary as well, so a fix in net/http or
+# crypto/tls reaches it only through a newer Go. The builder ships whatever Go was current when
+# the image was cut and forbids switching (`GOTOOLCHAIN=local`); `toolchain@patch` moves it to
+# the newest PATCH release of the same Go line on every rebuild — never to a new minor, whose
+# behaviour changes are not ours to take on unannounced.
 RUN set -eux; \
     echo "security refresh: ${SECURITY_REFRESH}"; \
     cd /go/src/app/caddy; \
+    export GOTOOLCHAIN=auto; \
+    go get toolchain@patch; \
+    go version; \
     go get ${GO_MODULE_UPGRADES}; \
     go mod tidy; \
     cd frankenphp; \
