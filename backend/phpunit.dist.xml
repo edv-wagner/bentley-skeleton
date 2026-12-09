@@ -13,6 +13,11 @@
     <php>
         <ini name="display_errors" value="1" />
         <ini name="error_reporting" value="-1" />
+        <!-- The runtime's zone (docker/frankenphp/php.ini), pinned so the suite means the same
+             on every machine. Doctrine hydrates the UTC columns in PHP's default zone, so a host
+             php.ini saying Europe/Berlin shifts every stored instant and fails a time-dependent
+             test as if the feature were broken. -->
+        <ini name="date.timezone" value="UTC" />
         <server name="APP_ENV" value="test" force="true" />
         <server name="SHELL_VERBOSITY" value="-1" />
         <!-- Offline and deterministic: no test may depend on a third-party API being up. -->

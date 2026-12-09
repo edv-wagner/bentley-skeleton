@@ -19,6 +19,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `AdminResetTwoFactorService` | Clears a user's TOTP factor with its recovery codes as an administrator. |
 | `AssertPasswordAcceptableService` | Refuses a password that this system will not accept. |
 | `AuthenticateUserService` | Decides whether a set of credentials identifies a user who may sign in. |
+| `BootstrapAdministratorService` | Creates the first administrator account on an installation that has none. |
 | `ChangePasswordService` | Changes the signed-in user's password after verifying the current one. |
 | `ChangeUserStatusService` | Moves a user account to a new administrative status. |
 | `CompleteSessionService` | Mints a full authenticated session for a user who just proved a factor. |
@@ -87,5 +88,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 
 | Service | Responsibility |
 |---|---|
+| `CheckDisposableDatabaseService` | Reports whether this database is marked as disposable. |
 | `CheckReadinessService` | Reports whether every dependency this application needs is reachable. |
 | `CollectMetricsService` | Gathers the application's metrics into Prometheus exposition format. |
+| `MarkDatabaseDisposableService` | Records that the data in this database may be destroyed. |

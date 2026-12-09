@@ -32,6 +32,7 @@ final class CookieTokenAuthenticator extends AbstractAuthenticator implements Au
 {
     public function __construct(
         private readonly AccessTokenIssuer $tokens,
+        private readonly AuthCookies $cookies,
         private readonly bool $allowBearerHeader = false,
     ) {
     }
@@ -109,7 +110,7 @@ final class CookieTokenAuthenticator extends AbstractAuthenticator implements Au
 
     private function extractToken(Request $request): ?string
     {
-        $cookie = $request->cookies->get(AuthCookies::ACCESS);
+        $cookie = $request->cookies->get($this->cookies->accessName());
 
         if (\is_string($cookie) && '' !== $cookie) {
             return $cookie;

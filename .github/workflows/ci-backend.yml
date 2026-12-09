@@ -19,13 +19,21 @@ env:
   PHP_VERSION: '8.5'
 
 jobs:
+  # Skips the jobs below on a documentation-only change (see scope.yml).
+  scope:
+    uses: ./.github/workflows/scope.yml
+
   static-analysis:
     name: static analysis
+    needs: scope
+    # Fail open: skip only on an explicit "docs only". If scope itself fails, its output is
+    # empty and the job runs; a skipped required check would count as passed (ADR-0039).
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
           extensions: pdo_pgsql, intl, zip
@@ -48,6 +56,14 @@ jobs:
       - name: Validate composer.json
         working-directory: backend
         run: composer validate --strict
+
+      # ADR-0005 keeps this repo on the 7.4 LTS. The `7.4.*` pins in composer.json only
+      # cover directly required components, and Dependabot's semver-major ignore only
+      # classifies packages it set out to update — so a grouped patch PR can still
+      # resolve a transitive component to the next major. This names that directly
+      # instead of letting it surface as a fatal error in an unrelated job.
+      - name: Symfony stays on the LTS
+        run: python3 bin/check-symfony-lts
 
       - name: Check formatting
         working-directory: backend
@@ -86,6 +102,10 @@ jobs:
 
   tests:
     name: tests
+    needs: scope
+    # Fail open: skip only on an explicit "docs only". If scope itself fails, its output is
+    # empty and the job runs; a skipped required check would count as passed (ADR-0039).
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-latest
 
     services:
@@ -116,7 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
           extensions: pdo_pgsql, intl, zip, redis
@@ -176,7 +196,7 @@ jobs:
 
       - name: Upload coverage
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
           path: backend/var/coverage/

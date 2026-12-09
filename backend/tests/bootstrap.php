@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Symfony\Component\Dotenv\Dotenv;
 
-require dirname(__DIR__).'/vendor/autoload.php';
+require __DIR__.'/../vendor/autoload.php';
 
 // Force the test environment BEFORE loading .env files.
 //
@@ -17,7 +17,7 @@ require dirname(__DIR__).'/vendor/autoload.php';
 $_SERVER['APP_ENV'] = $_ENV['APP_ENV'] = 'test';
 putenv('APP_ENV=test');
 
-(new Dotenv())->bootEnv(dirname(__DIR__).'/.env');
+(new Dotenv())->bootEnv(__DIR__.'/../.env');
 
 if ((bool) ($_SERVER['APP_DEBUG'] ?? false)) {
     umask(0o000);

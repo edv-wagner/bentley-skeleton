@@ -1,5 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
+import { CSRF_COOKIE } from './cookies'
+
 /**
  * The test INV-13 names and this repository has never had.
  *
@@ -39,7 +41,7 @@ async function signInAsAdmin(request: APIRequestContext): Promise<string> {
   expect(login.ok(), await login.text()).toBe(true)
 
   const state = await request.storageState()
-  return state.cookies.find((cookie) => cookie.name === '__Host-bentley_csrf')?.value ?? ''
+  return state.cookies.find((cookie) => cookie.name === CSRF_COOKIE)?.value ?? ''
 }
 
 test('a granted permission takes effect without signing in again', async ({ page, request }) => {

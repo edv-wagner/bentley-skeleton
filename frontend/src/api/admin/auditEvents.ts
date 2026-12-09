@@ -7,6 +7,8 @@ export interface AdminSecurityEvent {
   type: string
   occurredAt: string
   actorId: string | null
+  /** The actor's username, or null when the account no longer exists (GDPR erasure). */
+  actorUsername: string | null
   ipAddress: string | null
   requestId: string | null
   highSeverity: boolean

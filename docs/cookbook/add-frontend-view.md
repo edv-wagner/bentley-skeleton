@@ -67,6 +67,20 @@ paging, debounced filters, and the loading, empty and error states — including
 `ApiError.requestId`, which is what makes a support ticket traceable. A list view that does its
 own `loading = true` bookkeeping is a view that will drift from the others.
 
+A list screen **never filters, sorts or counts in the browser**. Everything the user can narrow
+by goes into the `filters` ref and from there into the query; the server returns the page and
+the total. A table pages with `usePaginatedResource` + `DataTablePagination` and shows the total;
+`UsersListView` is the reference. Search boxes are debounced (250 ms, as `usePaginatedResource`
+does), never one request per keystroke.
+
+A picker whose save **replaces** a set (group members, roles) and whose options come from a
+server-side search must keep the current selection visible and selected whatever the search
+returns — render selected entries from a directory of everything seen, not from the latest
+hits. Pin a row by "touched in this dialog", not by "currently selected", so an entry the
+admin just un-ticked stays on screen; and arrange the rows only when a search answers, never
+on a toggle, so a click cannot move the row under the pointer. `GroupsListView` is the
+reference, `e2e/groups.spec.ts` the proof.
+
 For permission-dependent navigation, use `usePermission()` or `useNavigation()`, **not**
 `v-can`. The directive runs once on `mounted` and removes the element, so it cannot show an
 entry that a grant made available a moment ago — which is precisely the behaviour INV-13

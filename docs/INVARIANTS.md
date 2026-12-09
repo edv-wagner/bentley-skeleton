@@ -135,7 +135,9 @@ routes around the single error contract (ADR-0007).
 ### INV-11 — Every endpoint declares its permission
 
 Every class in `src/Api` with an `__invoke()` carries `#[IsGranted(...)]`. Genuinely public
-endpoints use `#[IsGranted('PUBLIC_ACCESS')]`.
+endpoints use `#[IsGranted('PUBLIC_ACCESS')]`. A route registered by a bundle carries no
+attribute we control: it is either not registered outside dev (`when@dev` in
+`config/routes/`), or listed in `INTENTIONALLY_PUBLIC` with its reason (ADR-0040).
 
 **Why:** the dangerous case is not a *wrong* permission, it is a *missing* one. An endpoint
 with no attribute is silently public, looks correct in review, and surfaces when someone
@@ -143,9 +145,14 @@ reads a resource they should not. Requiring the attribute turns an omission into
 failure. `PUBLIC_ACCESS` exists so that "this is public" is a visible decision rather than an
 absence.
 
-**Enforced by:** `ControllerMustHaveIsGrantedRule` · `make stan`, plus a functional test that
-walks the real router — the rule can only see code it is pointed at; the two together leave
-no gap.
+**Enforced by:** `ControllerMustHaveIsGrantedRule` · `make stan`, plus
+`RoutesDeclarePermissionsTest`, which walks the real router — every route, whoever registered
+it — and holds public ones to a hand-written list. The rule only sees `src/Api`; the router
+test also sees bundle routes, which is how nelmio's public `/api/doc.json` was caught. The
+router test sees the test environment's routes, which match production apart from `when@dev`
+ones, so a route registered under `when@prod` only would escape both (ADR-0040).
+**Failure looks like:** `These routes belong to a bundle, not to App\Api, and carry no
+#[IsGranted]: …`
 
 ### INV-17 — Domain exceptions only; HTTP mapping happens once
 

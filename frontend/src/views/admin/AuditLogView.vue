@@ -73,8 +73,13 @@ const formatDateTime = (iso: string): string => new Date(iso).toLocaleString('de
           {{ humaniseEventType(row.type) }}
         </Badge>
       </template>
+      <!-- The name, with the id kept as the title: the id is what survives a GDPR erasure and
+           what the search box matches on, so it stays reachable without filling the column. -->
       <template #cell:actorId="{ row }">
-        <code v-if="row.actorId" class="text-xs text-muted-foreground">
+        <span v-if="row.actorUsername" class="whitespace-nowrap" :title="row.actorId ?? undefined">
+          {{ row.actorUsername }}
+        </span>
+        <code v-else-if="row.actorId" class="text-xs text-muted-foreground" title="Konto existiert nicht mehr">
           {{ row.actorId.slice(0, 8) }}
         </code>
         <span v-else class="text-xs text-muted-foreground">System</span>

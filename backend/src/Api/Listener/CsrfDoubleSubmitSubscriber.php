@@ -43,7 +43,7 @@ final readonly class CsrfDoubleSubmitSubscriber
     /** Everything under here acts on cookie-borne credentials, so it needs a second proof. */
     private const string PROTECTED_PREFIX = '/api/v1/';
 
-    public function __construct(private bool $enabled = true)
+    public function __construct(private AuthCookies $cookies, private bool $enabled = true)
     {
     }
 
@@ -66,7 +66,7 @@ final readonly class CsrfDoubleSubmitSubscriber
 
     private function tokensMatch(Request $request): bool
     {
-        $cookie = $request->cookies->get(AuthCookies::CSRF);
+        $cookie = $request->cookies->get($this->cookies->csrfName());
 
         // A missing cookie means no session was ever established, which the endpoint itself
         // rejects far more informatively. Only a MISMATCH is treated as an attack.
@@ -100,7 +100,7 @@ final readonly class CsrfDoubleSubmitSubscriber
                 'This request is missing or has an incorrect %s header. Send the value of the '
                 .'%s cookie in that header.',
                 AuthCookies::CSRF_HEADER,
-                AuthCookies::CSRF,
+                $this->cookies->csrfName(),
             ),
             'instance' => $instance,
         ], Response::HTTP_FORBIDDEN);

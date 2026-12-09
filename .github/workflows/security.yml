@@ -5,9 +5,9 @@ on:
   push:
     branches: [main]
   schedule:
-    # Nightly. A dependency that was clean yesterday can be a known CVE today, and nobody
+    # Weekly (Friday). A dependency that was clean last week can be a known CVE today, and nobody
     # opens a PR to tell you.
-    - cron: '17 3 * * *'
+    - cron: '17 3 * * 5'
 
 permissions:
   contents: read
@@ -23,13 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.5'
           coverage: none
           tools: composer:v2
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26'
           cache: npm
@@ -46,13 +46,23 @@ jobs:
         working-directory: backend
         run: composer audit --no-interaction
 
+      # High and critical advisories fail, except those accepted with an expiry date in
+      # .npm-audit-ignore — the same rule .trivyignore applies to Trivy.
       - name: npm audit
         working-directory: frontend
-        run: npm ci && npm audit --audit-level=high
+        run: npm ci && node ../bin/npm-audit.mjs
 
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
+    # On a pull_request event the action asks the API which commits the PR contains, and the
+    # workflow-level `contents: read` does not cover that endpoint — the job died with
+    # "Resource not accessible by integration" (403 on /pulls/{n}/commits) on every PR while
+    # passing on push and schedule, which is the worst shape a secret scan can fail in: green
+    # where nothing is proposed, red where it is.
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,22 +74,55 @@ jobs:
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Read, not write: the action's other use for the token is annotating the PR with a
+          # comment per finding, and posting one would require `pull-requests: write` — a
+          # token that can write to the PR, granted for the sake of a nicer message. The job's
+          # exit code is the signal, so comments are off and the permission stays read-only.
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          # The action is free for personal accounts only; under the edv-wagner organisation it
+          # refuses to run without a licence key. It is an organisation secret, and secrets are
+          # never exposed to a step implicitly — it has to be named here.
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
 
   static-security:
     name: semgrep
     runs-on: ubuntu-latest
     # PHP has no CodeQL analyser, so this is the only static security analysis the backend
     # gets. It is not optional.
+    #
+    # It ran green and scanned nothing from the day it was written until 2026-09-11, here and
+    # in every project seeded from this repository. `semgrep/semgrep-action@v1` is archived
+    # upstream and ships semgrep 1.36.0 (August 2023), which predates the registry's move to
+    # the LOW/MEDIUM/HIGH severity taxonomy — so every run died with
+    # `ValueError: invalid rule severity value: MEDIUM` the moment it loaded a current rule,
+    # and the action swallowed the non-zero exit and reported success.
+    #
+    # Hence the shape below: the official image, invoked directly, so the exit code is the
+    # scan's own. A crash fails the job now, which is the property that was missing.
+    container:
+      # Pinned by digest, like every action here is pinned by SHA — the point of pinning is
+      # that a supply-chain change is a visible diff rather than a silent one. Dependabot
+      # bumps this along with the actions.
+      image: semgrep/semgrep:1.176.0@sha256:12672acdb0949e19f9f6a4c2b288edd0b404f268f0ca7738a2c06f372f50362e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
-        with:
-          config: >-
-            p/php
-            p/javascript
-            p/owasp-top-ten
-            p/secrets
+      - name: semgrep
+        # `scan`, not `ci`: `semgrep ci` scans the diff when it can, and a pre-existing
+        # weakness that a pull request starts depending on is exactly the finding a diff-aware
+        # scan reports once and then never again. A project this size scans fully in seconds.
+        #
+        # `--error` turns findings into a non-zero exit. Without it semgrep prints them and
+        # exits 0 — which is half of how this job came to report success while scanning
+        # nothing.
+        run: >-
+          semgrep scan
+          --config=p/php
+          --config=p/javascript
+          --config=p/owasp-top-ten
+          --config=p/secrets
+          --error
+          --metrics=off
 
   filesystem:
     name: trivy filesystem
@@ -88,7 +131,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Trivy
-        uses: aquasecurity/trivy-action@d2a0b60797ff03db6132bd4e2b293f9b37081297 # master
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec # master
         with:
           scan-type: fs
           scan-ref: .
@@ -105,18 +148,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # backend/.env is gitignored (ADR-0028). The production image's Dockerfile runs
-      # `cache:warmup --env=prod` at build time, which boots the kernel and needs a .env to
-      # exist — so the build context must contain one. Generate it from .env.example with
-      # fresh dev secrets before the image build; the COPY backend/ /app/ step bakes it in,
-      # exactly as the committed .env did before ADR-0028.
-      - name: Generate backend/.env from the template
-        run: ./bin/generate-env
+      # No backend/.env is generated first: the image carries none, and the build warms its
+      # cache from the committed template (ADR-0041). This job builds the same image the publish
+      # job ships — the two differ in what they do with it, not in what is inside it (ADR-0037).
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+      # Today's date, passed into the build below as SECURITY_REFRESH.
+      #
+      # Without it the layers that fetch fixes — `apt-get upgrade`, and the `go get @latest`
+      # that rebuilds the frankenphp binary — are served from the gha cache and re-resolve
+      # nothing, so the one job whose purpose is "what would we ship today" would keep
+      # scanning a build from whenever the cache was warmed. A date rather than the run id:
+      # PRs pushed on the same day still share the cache.
+      - name: Date stamp for the security refresh
+        id: refresh
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Build the production image
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/frankenphp/Dockerfile
@@ -124,13 +173,15 @@ jobs:
           push: false
           load: true
           tags: bentley-skeleton:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: |
+            SECURITY_REFRESH=${{ steps.refresh.outputs.date }}
+          cache-from: type=gha,scope=security
+          cache-to: type=gha,mode=max,scope=security,ignore-error=true
 
       # Scanning the IMAGE, not just the source: most of what ships is the base image and its
       # system packages, and none of that appears in a filesystem scan of the repository.
       - name: Trivy
-        uses: aquasecurity/trivy-action@d2a0b60797ff03db6132bd4e2b293f9b37081297 # master
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec # master
         with:
           scan-type: image
           image-ref: bentley-skeleton:ci
@@ -143,7 +194,7 @@ jobs:
           trivyignores: .trivyignore
 
       - name: SBOM
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:
           image: bentley-skeleton:ci
           format: spdx-json

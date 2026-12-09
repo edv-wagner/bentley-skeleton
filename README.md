@@ -60,9 +60,11 @@ described. Demo data comes from `make fixtures`.
 
 ```bash
 make hooks                    # install the git hooks
-make up                       # start the stack
-make migrate fixtures         # schema + demo dataset
+make install                  # stack, schema, keys and demo dataset in one go (bin/install dev)
 ```
+
+Step by step instead: `make up`, `make migrate`, `make db-mark-disposable` (fixtures and e2e
+refuse to wipe a database that has not said it may be wiped, ADR-0033), `make fixtures`.
 
 | | |
 |---|---|
@@ -110,8 +112,15 @@ policies backed by Redis.
 change history, GDPR export and erasure.
 
 **Operations** — one FrankenPHP image for development and production, read-only rootfs,
-dropped capabilities, Docker secrets, gated migrations, JSON logs, request-id correlation,
-Sentry, optional OpenTelemetry, liveness and readiness probes, Prometheus metrics.
+dropped capabilities, every secret read from a mounted file, an image that carries no `.env`,
+gated migrations, JSON logs, request-id correlation, Sentry, optional OpenTelemetry, liveness
+and readiness probes, Prometheus metrics. `bin/install prod` is the one path from a checkout to
+a running instance; CI rehearses it on every pull request, and every merge is tagged and
+published as a digest-pinned image.
+
+**Agent guardrails** — committed Claude Code settings and hooks block what an agent session must
+not do (push to `main`, weaken a check, read secrets), with a table-driven test as their
+specification (ADR-0045).
 
 ---
 

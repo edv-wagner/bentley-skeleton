@@ -4,9 +4,17 @@
 # Files in packages/ configure third-party bundles.
 
 parameters:
-    # Project identity. `make new-project NAME=...` rewrites these.
+    # Project identity. app.name is the issuer an authenticator app shows next to the TOTP
+    # code. app.cookie_prefix names the auth cookies (ADR-0042), so changing it signs
+    # everybody out once.
     app.name: 'bentley-skeleton'
     app.cookie_prefix: 'bentley'
+
+    # A default for a variable added after backend/.env stopped being committed (ADR-0028): a
+    # developer's existing file does not have it, and generate-env never rewrites one. A
+    # production deployment does not fall back to it unnoticed: bin/install refuses a
+    # backend/.env that lacks a key the template names.
+    env(SECURITY_HSTS_MAX_AGE): '31536000'
 
 services:
     _defaults:
@@ -50,6 +58,10 @@ services:
     # implementation belongs to a different context or to infrastructure we want to swap in
     # tests. There is deliberately no interface-per-service ceremony.
     App\Shared\Domain\Clock: '@App\Shared\Infrastructure\SystemClock'
+    # The "may this data be destroyed" mark, read from the database rather than from the
+    # environment (ADR-0033). Behind a port because the answer must not come from the process
+    # that is about to do the destroying.
+    App\Platform\Application\DisposableDatabaseMarker: '@App\Platform\Infrastructure\Database\DoctrineDisposableDatabaseMarker'
     App\Shared\Domain\SecretGenerator: '@App\Shared\Infrastructure\RandomSecretGenerator'
     App\Shared\Domain\SecretEncryptor: '@App\Shared\Infrastructure\Security\SodiumSecretBox'
     App\Shared\Application\AclVersionProvider: '@App\Account\Infrastructure\UserAclVersionProvider'
@@ -118,6 +130,7 @@ services:
 
     App\Api\Security\AuthCookies:
         arguments:
+            $prefix: '%app.cookie_prefix%'
             $sameSite: '%env(COOKIE_SAMESITE)%'
 
     App\Shared\Infrastructure\Security\SodiumSecretBox:
@@ -134,6 +147,7 @@ services:
             # HSTS there pins the whole domain to https and remembers it long after you have
             # stopped wanting it.
             $hstsEnabled: '%env(bool:SECURITY_HSTS_ENABLED)%'
+            $hstsMaxAge: '%env(int:SECURITY_HSTS_MAX_AGE)%'
 
     App\Api\Listener\CsrfDoubleSubmitSubscriber:
         arguments:
@@ -214,6 +228,16 @@ services:
             # clients that genuinely cannot hold cookies.
             $allowBearerHeader: '%env(bool:AUTH_ALLOW_BEARER_HEADER)%'
 
+# The encryption key for secrets at rest (the TOTP secrets) comes from
+# a mounted Docker secret in production, for the reason in framework.yaml's when@prod block.
+# A trailing newline here would change the decoded key and make every stored secret
+# unreadable, which is why `trim:` is mandatory and not a nicety (ADR-0038).
+when@prod:
+    services:
+        App\Shared\Infrastructure\Security\SodiumSecretBox:
+            arguments:
+                $keyBase64: '%env(trim:file:TOTP_SECRET_KEY_FILE)%'
+
 when@dev: &dev_services
     services:
         _defaults:
@@ -267,6 +291,9 @@ when@test:
         App\Shared\Infrastructure\SystemClock: { public: true }
         App\Acl\Application\Service\EnsureBaselineRolesService: { public: true }
         App\Acl\Application\Service\SyncPermissionsService: { public: true }
+        # Reached from a console command only, so nothing injects it and Symfony would
+        # otherwise remove it from the test container before the test can fetch it.
+        App\Account\Application\Service\BootstrapAdministratorService: { public: true }
         App\Shared\Application\AclVersionProvider: '@App\Account\Infrastructure\UserAclVersionProvider'
         App\Account\Infrastructure\UserAclVersionProvider: { public: true }
         Symfony\Component\PasswordHasher\Hasher\PasswordHasherFactoryInterface: '@security.password_hasher_factory'

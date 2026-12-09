@@ -47,3 +47,17 @@ New decision? `make adr TITLE="..."`. See [../cookbook/add-adr.md](../cookbook/a
 | 0029 | [MFA verify-path and JWT keypair survive env-secret rotation](0029-mfa-verify-path-and-jwt-keypair-survive-env-secret-rotation.md) | accepted |
 | 0030 | [Fixed-window auth lockout limiters report an accurate Retry-After](0030-fixed-window-auth-lockout-limiters-report-an-accurate-retry-after.md) | accepted |
 | 0031 | [Refresh cookie drops __Host- prefix to allow a scoped path](0031-refresh-cookie-drops-host-prefix-to-allow-a-scoped-path.md) | accepted |
+| 0032 | [Compile the FrankenPHP binary in our own build so its CVEs close by rebuilding](0032-compile-the-frankenphp-binary-in-our-own-build-so-its-cves-close-by-rebuilding.md) | accepted |
+| 0033 | [Guard destructive commands with a marker row in the database](0033-guard-destructive-commands-with-a-marker-row-in-the-database.md) | accepted |
+| 0034 | [Tag a version on every merge, sized by a pull request label](0034-tag-a-version-on-every-merge-sized-by-a-pull-request-label.md) | accepted |
+| 0035 | [Pin a floating module when the newest release is the vulnerable one](0035-pin-a-floating-module-when-the-newest-release-is-the-vulnerable-one.md) | accepted |
+| 0036 | [One scripted install path for dev and prod](0036-one-scripted-install-path-for-dev-and-prod.md) | accepted |
+| 0037 | [Publish a digest-pinned image from the release-tag workflow](0037-publish-a-digest-pinned-image-from-the-release-tag-workflow.md) | accepted |
+| 0038 | [Production reads its secrets from mounted files](0038-production-reads-its-secrets-from-mounted-files.md) | accepted |
+| 0039 | [Protect main with a ruleset of required checks](0039-protect-main-with-a-ruleset-of-required-checks.md) | accepted |
+| 0040 | [The OpenAPI description is a development tool, not a production endpoint](0040-the-openapi-description-is-a-development-tool-not-a-production-endpoint.md) | accepted |
+| 0041 | [Production configuration reaches the container at runtime and the image carries no .env](0041-production-configuration-reaches-the-container-at-runtime-and-the-image-carries-no-env.md) | accepted |
+| 0042 | [Cookie names derive from app.cookie_prefix](0042-cookie-names-derive-from-app-cookie-prefix.md) | accepted |
+| 0043 | [Keep container logs in the host journal and trust the ingress for the client address](0043-keep-container-logs-in-the-host-journal-and-trust-the-ingress-for-the-client-address.md) | proposed |
+| 0044 | [SPA security headers are set by Caddy, under a policy with no inline code](0044-spa-security-headers-are-set-by-caddy-under-a-policy-with-no-inline-code.md) | accepted |
+| 0045 | [Enforce agent rules with committed permissions and hooks, not prose](0045-enforce-agent-rules-with-committed-permissions-and-hooks-not-prose.md) | accepted |

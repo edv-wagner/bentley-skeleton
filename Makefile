@@ -29,9 +29,10 @@ endif
 # docs/ — and CI runs these the same way, on the runner rather than in the image.
 HOST_BACKEND := cd backend &&
 
-.PHONY: help up down restart sh logs ps migrate migrate-down fixtures db-reset env \
+.PHONY: help install up down restart sh logs ps migrate migrate-down fixtures db-reset env \
+        db-assert-disposable db-mark-disposable \
         test test-db test-unit test-integration test-functional coverage \
-        lint fix stan arch proof docs docs-check e2e front-lint front-test front-build front-budget \
+        lint fix stan arch proof docs docs-check guards-test e2e front-lint front-test front-build front-budget \
         adr endpoint service \
         check ci new-project keys hooks
 
@@ -44,6 +45,9 @@ help: ## Show this help
 
 env: ## Generate backend/.env from backend/.env.example with fresh secrets (idempotent)
 	@./bin/generate-env
+
+install: ## Full setup from a fresh checkout: `make install` (dev) or `bin/install prod --help`
+	./bin/install dev
 
 up: env ## Build if needed and start the dev stack
 	# --renew-anon-volumes matters after an image rebuild: /app/vendor is an anonymous
@@ -80,13 +84,30 @@ migrate: ## Apply pending migrations
 migrate-down: ## Roll the last migration back (CI proves every migration is reversible)
 	$(RUN_BACKEND) $(PHP) bin/console doctrine:migrations:migrate prev --no-interaction
 
-fixtures: ## Load the demo dataset (admin, user, groups, roles, sample ACEs)
+# Every target below that destroys data passes through this first. The mark lives in the
+# database, not in the environment, so a dev container pointed at a production DATABASE_URL
+# is refused just like production itself would be (ADR-0033).
+db-assert-disposable:
+	$(RUN_BACKEND) $(PHP) bin/console app:database:assert-disposable
+
+NOTE ?= Local development stack
+
+db-mark-disposable: ## Declare THIS database throwaway, so fixtures, db-reset and e2e may wipe it
+	$(RUN_BACKEND) $(PHP) bin/console app:database:mark-disposable --note="$(NOTE)"
+
+fixtures: db-assert-disposable ## Load the demo dataset (admin, user, groups, roles, sample ACEs)
+	# Loading purges every table first, which is why the assertion above is not optional.
 	$(RUN_BACKEND) $(PHP) bin/console doctrine:fixtures:load --no-interaction
 
-db-reset: ## Drop, recreate and migrate the database, then load fixtures
+db-reset: db-assert-disposable ## Drop, recreate and migrate the database, then load fixtures
 	$(RUN_BACKEND) $(PHP) bin/console doctrine:database:drop --force --if-exists
 	$(RUN_BACKEND) $(PHP) bin/console doctrine:database:create
-	$(MAKE) migrate fixtures
+	$(MAKE) migrate
+	# The drop took the mark with it. Re-marking is honest here and nowhere else: the
+	# assertion above already proved, on the database that was dropped, that this one is a
+	# scratch database.
+	$(MAKE) db-mark-disposable NOTE="Recreated by make db-reset"
+	$(MAKE) fixtures
 
 ## ---------------------------------------------------------------- tests
 
@@ -123,6 +144,10 @@ coverage: test-db ## Run tests with coverage and enforce the floors in bin/cover
 
 lint: ## Check formatting and config validity without changing anything
 	$(RUN_BACKEND) $(COMPOSER) validate --strict
+	@# ADR-0005: composer validate checks the file is well-formed, not that the version
+	@# set is the one we chose. Transitive components carry no 7.4.* pin, so this is the
+	@# only thing standing between a grouped patch PR and a silent major upgrade.
+	python3 bin/check-symfony-lts
 	$(RUN_BACKEND) $(PHP) vendor/bin/php-cs-fixer check --diff
 	$(RUN_BACKEND) $(PHP) vendor/bin/rector process --dry-run
 	@# --parse-tags: config/services.yaml uses !tagged_iterator, and without this the
@@ -171,6 +196,10 @@ docs: ## Regenerate the generated inventories (docs/SERVICES.md, ENDPOINTS.md, P
 docs-check: ## Fail if any generated inventory is stale, naming the file
 	$(HOST_BACKEND) $(PHP) bin/console app:docs:generate --check
 
+# Part of `check` and of the `docs` workflow (ADR-0045): a rule that stops firing is a red test.
+guards-test: ## Test the agent guardrail hooks in bin/claude-guards/ (blocked and allowed commands)
+	python3 bin/claude-guards/test_guards.py
+
 ## ---------------------------------------------------------------- frontend
 
 front-lint: ## ESLint + vue-tsc on the SPA
@@ -190,17 +219,19 @@ front-build: ## Production SPA build, then the bundle-size budget
 front-budget: ## Fail if the built SPA exceeds the gzipped size budget
 	node bin/bundle-budget.mjs
 
-e2e: ## Playwright end-to-end suite against the running stack
+e2e: db-assert-disposable ## Playwright end-to-end suite against the running stack
 	# Clear the rate-limit counters first. The login limiter is 5 attempts per 15 minutes per
 	# (IP + email), which is correct behaviour and exactly what a repeated local e2e run trips:
 	# the tests then fail with 429 rather than the thing they were asserting. CI starts a fresh
 	# stack so Redis is already empty; locally it is not.
+	# The assertion runs before the flush, not just inside Playwright: FLUSHDB must not touch
+	# Redis on a database that is not marked disposable (ADR-0033).
 	-$(COMPOSE) exec -T redis redis-cli FLUSHDB > /dev/null
 	npm --prefix frontend run e2e
 
 ## ---------------------------------------------------------------- aggregate
 
-check: lint stan arch test front-lint front-test ## Everything CI runs, except e2e
+check: guards-test lint stan arch test front-lint front-test ## Everything CI runs, except e2e
 
 ci: check docs-check coverage e2e ## Literally everything
 

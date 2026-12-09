@@ -1,0 +1,65 @@
+name: scope
+
+# Called by the expensive workflows (ci-backend, ci-frontend, e2e, deploy-smoke) to learn
+# whether a change touches anything but documentation. If it does not, their jobs are skipped.
+#
+# Why a job-level `if` and not `paths-ignore` on the trigger: those jobs are required checks
+# (ADR-0039). A workflow that is never triggered never reports, and a required check that never
+# reports blocks the pull request forever. A job skipped by its `if` reports as passed.
+#
+# Documentation is `docs/**` and any `*.md`. Nothing under test reads either; `docs.yml` still
+# runs on every change and checks the generated inventories and the links.
+
+on:
+  workflow_call:
+    outputs:
+      code:
+        description: "'true' unless every changed file is documentation"
+        value: ${{ jobs.changes.outputs.code }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            base="$PR_BASE"; head="$PR_HEAD"
+          else
+            base="$PUSH_BEFORE"; head="$PUSH_AFTER"
+          fi
+
+          # Anything we cannot diff counts as code: a new branch, a force-push, an API error.
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] \
+             || ! files="$(gh api "repos/$REPO/compare/$base...$head" --jq '(.files // [])[].filename, (.files // [] | length)')"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "No usable diff, running everything."; exit 0
+          fi
+
+          # The compare API lists at most 300 files. At that size, do not guess.
+          count="$(printf '%s\n' "$files" | tail -n 1)"
+          if [ "$count" -ge 300 ] || [ "$count" -eq 0 ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "$count files, running everything."; exit 0
+          fi
+
+          code="$(printf '%s\n' "$files" | sed '$d' | grep -Ev '^docs/|\.md$' || true)"
+          if [ -n "$code" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "Code changed:"; printf '%s\n' "$code" | head -20
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "Documentation only, the expensive jobs skip."
+          fi

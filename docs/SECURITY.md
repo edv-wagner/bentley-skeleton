@@ -42,7 +42,7 @@ The one that matters most here, and the reason for the per-object ACL.
 |---|---|
 | Per-object ACL, deny-by-default, tiered resolution | `tests/Unit/Acl/PermissionResolverTest.php` — 23 cases across every tier, subject type, expiry and precedence rule |
 | Deny beats allow within a tier, and never depends on row order | `testDenyBeatsAllowWithinTheSameTier` — mutation-checked: inverting the precedence fails it |
-| Every endpoint declares a permission | `ControllerMustHaveIsGrantedRule` + a router-walking functional test. A missing attribute is a build failure |
+| Every endpoint declares a permission | `ControllerMustHaveIsGrantedRule` + `RoutesDeclarePermissionsTest`, which walks every route including bundle routes. A missing attribute is a build failure |
 | Collection endpoints cannot leak what a direct fetch would refuse | The resolver/criteria cross-check integration test |
 | IDOR — user A reaching user B's ids | The IDOR regression suite |
 | The SPA's permission list is advisory only | INV-16; the IDOR suite calls endpoints directly, ignoring the UI |
@@ -83,12 +83,15 @@ fetch, which is the failure this whole design exists to prevent.
 
 | Control | Test |
 |---|---|
-| Security headers on every response | Header snapshot test |
+| Security headers on every API response | Header snapshot test |
 | CSP `default-src 'none'` on API responses | Same |
+| Security headers on the SPA's static files, set by Caddy because they never pass through PHP (ADR-0044): CSP without `'unsafe-inline'`, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, COOP, and HSTS under the API's two settings. `Permissions-Policy` allows `camera=(self)` there, unlike the API's `camera=()` | deploy-smoke "The SPA carries its security headers" |
+| The SPA still works under that policy: no inline script, style or foreign origin | deploy-smoke "The SPA runs under its Content-Security-Policy" (`frontend/scripts/csp-smoke.mjs`) |
 | CORS allow-list, never `*`, credentials enabled | `config/packages/nelmio_cors.yaml` |
 | Production container: read-only rootfs, `cap_drop: ALL`, `no-new-privileges`, non-root | `compose.prod.yaml` |
 | Secrets as Docker secrets, not environment variables | Env leaks into `docker inspect`, crash dumps and child processes |
 | Errors never leak internals | Unclassified exceptions become a bare 500; the detail is logged against the request id |
+| API description not served in production (ADR-0040) | `ApiDescriptionIsNotServedTest` (404 outside dev) + deploy-smoke (404 from the production image) |
 
 ### A06 Vulnerable and Outdated Components
 

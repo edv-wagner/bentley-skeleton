@@ -11,6 +11,10 @@
 
 backend/.env.local
 backend/.env.*.local
+# The image carries no environment file (ADR-0041). Production passes backend/.env to the
+# container at runtime; the build warms its cache from the committed .env.example instead. This
+# also means a local build can never bake a developer's real secrets into an image.
+backend/.env
 backend/config/jwt/*.pem
 backend/.phpunit.cache/
 backend/.php-cs-fixer.cache
@@ -25,3 +29,8 @@ PLAN.md
 *.md
 .idea/
 .DS_Store
+
+# Per-instance deployment state written by bin/install. It names the image being deployed,
+# which has no business inside that image.
+/.env
+/.deploy-history

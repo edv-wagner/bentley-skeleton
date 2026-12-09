@@ -111,6 +111,29 @@ final class ListSecurityEventsControllerTest extends ApiTestCase
         self::assertSame([], $body['items']);
     }
 
+    public function testItNamesTheActorAndKeepsTheIdOfOneThatNoLongerExists(): void
+    {
+        $this->logIn($this->permittedCaller());
+        $actor = $this->createUser('audited-actor');
+
+        // A known actor, and an id no account answers to — what an event about a user erased
+        // under GDPR looks like. "0.114" is in no other event, so the search isolates the two.
+        $this->recordEvent(SecurityEventType::PasswordChanged, '-2 minutes', '203.0.114.1', null, $actor->id());
+        $this->recordEvent(SecurityEventType::LogoutSucceeded, '-1 minute', '203.0.114.2', null, Uuid::v7());
+
+        $this->json('GET', '/api/v1/admin/audit-events?q=0.114');
+
+        self::assertResponseIsSuccessful();
+        $body = $this->pageJson();
+
+        self::assertCount(2, $body['items']);
+        $byType = array_column($body['items'], null, 'type');
+        self::assertSame($actor->username(), $byType['password_changed']['actorUsername']);
+        self::assertSame($actor->id()->toRfc4122(), $byType['password_changed']['actorId']);
+        self::assertNull($byType['logout_succeeded']['actorUsername']);
+        self::assertNotNull($byType['logout_succeeded']['actorId']);
+    }
+
     /**
      * Persist a security event with a deterministic timestamp, no actor and no request id by
      * default — the search tests care about type/ip/requestId matches, not actor matching.

@@ -6,6 +6,7 @@ namespace App\Audit\Infrastructure\Repository;
 
 use App\Audit\Domain\SecurityEvent;
 use App\Audit\Domain\SecurityEventRepository;
+use App\Shared\Domain\SearchTerm;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
@@ -120,7 +121,7 @@ final readonly class DoctrineSecurityEventRepository implements SecurityEventRep
             $qb->andWhere(
                 '(LOWER(e.type) LIKE :query OR LOWER(e.ipAddress) LIKE :query '
                 .'OR LOWER(e.requestId) LIKE :query OR TEXT(e.actorId) LIKE :query)',
-            )->setParameter('query', '%'.strtolower($query).'%');
+            )->setParameter('query', SearchTerm::containsPattern($query));
         }
     }
 }

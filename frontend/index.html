@@ -9,30 +9,18 @@
     <!--
       Apply the stored theme before the first paint.
 
-      This has to be inline and synchronous. Anything deferred — including the app bundle —
+      This has to be synchronous and in <head>. Anything deferred — including the app bundle —
       runs after the browser has already painted, so a dark-themed page flashes white on every
       single load. It is a few lines of duplication with useTheme(); the alternative is a
       visible defect on every navigation.
 
-      NOTE for whoever adds a nonce-based Content-Security-Policy to the SPA: this script needs
-      a nonce or a hash in script-src, or the theme silently stops applying early. The backend's
-      SecurityHeadersSubscriber only sends CSP for /api/ and /health/, so nothing blocks it today.
+      It is a file, not an inline script, because the Content-Security-Policy the web server
+      sends (docker/frankenphp/Caddyfile) has no 'unsafe-inline' in script-src: an inline script
+      here is blocked and the theme silently stops applying early. A classic <script src> without
+      async or defer still blocks rendering, so the page does not flash. A hash of an inline
+      script would have to be recomputed in the Caddyfile on every edit of these lines.
     -->
-    <script>
-      ;(function () {
-        try {
-          var stored = localStorage.getItem('bentley-theme')
-          var dark =
-            stored === 'dark' ||
-            ((stored === 'system' || stored === null) &&
-              window.matchMedia('(prefers-color-scheme: dark)').matches)
-          document.documentElement.classList.toggle('dark', dark)
-          document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-        } catch (e) {
-          /* Private modes throw on storage access. A light page is a fine fallback. */
-        }
-      })()
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="app"></div>
