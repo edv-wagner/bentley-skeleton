@@ -128,7 +128,7 @@
         "ergebnis/phpstan-rules": "^2.13",
         "friendsofphp/php-cs-fixer": "^3.95",
         "phpat/phpat": "^0.12",
-        "phpmd/phpmd": "^2.15",
+        "phpmd/phpmd": "^3.0",
         "phpstan/phpstan": "^2.2",
         "phpstan/phpstan-doctrine": "^2.1.8",
         "phpstan/phpstan-phpunit": "^2.1.10",
