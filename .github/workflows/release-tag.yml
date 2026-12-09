@@ -1,0 +1,195 @@
+name: release tag
+
+# Fires when a pull request is MERGED into main, not on every push to main: the label that
+# decides the size of the version bump lives on the pull request, and by the time a push
+# event arrives that context is gone.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: tag the merge commit
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    # Never cancel a tagging run, and never let two of them overlap: both would read the same
+    # "latest tag" and compute the same next version, and the second would fail on a tag that
+    # already exists. Serialising them means the second reads what the first wrote.
+    #
+    # On the JOB, not the workflow: the publish job below takes minutes to build an image, and
+    # at workflow level that would hold up the tagging of the next merge behind it.
+    concurrency:
+      group: release-tag
+      cancel-in-progress: false
+    outputs:
+      next: ${{ steps.version.outputs.next }}
+    permissions:
+      # The only elevated permission in this repository's workflows. It is what lets the job
+      # push a tag; nothing here writes to a branch.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit itself, not the branch head: main may already have moved on, and
+          # the tag has to name the state this pull request actually produced.
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          # Tags are not fetched at depth 1, and the whole job is "what was the last tag?".
+          fetch-depth: 0
+
+      - name: Work out the next version
+        id: version
+        env:
+          # Through the environment, never interpolated into the script: a pull request title
+          # or label is attacker-controlled text, and `${{ }}` inside a run block pastes it
+          # into the shell before bash ever sees it.
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: |
+          set -euo pipefail
+
+          # The highest label wins if several are set, so that a "release:major" cannot be
+          # quietly downgraded by a "release:patch" someone added later.
+          bump=patch
+          case " $LABELS " in
+            *" release:major "*) bump=major ;;
+            *" release:minor "*) bump=minor ;;
+          esac
+
+          # Sorted by version, not by date: a tag created out of order must not be able to
+          # make the next release go backwards.
+          #
+          # The grep is not redundant next to the glob. `v1.0.0-rc1` matches the glob, and the
+          # arithmetic below would then try to add 1 to "0-rc1". Only bare vMAJOR.MINOR.PATCH
+          # tags take part in this; anything else a human tags by hand is ignored here.
+          latest=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+
+          if [ -z "$latest" ]; then
+            # No tags yet. Base zero, then apply the bump, so the very first release is
+            # v0.0.1, v0.1.0 or v1.0.0 depending on how the pull request was labelled —
+            # rather than the workflow inventing a starting number of its own.
+            latest=v0.0.0
+          fi
+
+          version=${latest#v}
+          major=${version%%.*}
+          rest=${version#*.}
+          minor=${rest%%.*}
+          patch=${rest#*.}
+
+          case "$bump" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+
+          next="v${major}.${minor}.${patch}"
+
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+          echo "previous=$latest" >> "$GITHUB_OUTPUT"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+
+          echo "### $next" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Previous: \`$latest\` · bump: \`$bump\` · labels: \`${LABELS:-none}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create the tag
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          BUMP: ${{ steps.version.outputs.bump }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+
+          if git rev-parse -q --verify "refs/tags/$NEXT" >/dev/null; then
+            echo "::error::$NEXT already exists. Refusing to move an existing tag."
+            exit 1
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # Annotated, so the tag carries who made it, when, and what it was for. A
+          # lightweight tag records none of that, and the reason a version exists is exactly
+          # what somebody reads a tag for a year later.
+          git tag -a "$NEXT" -m "$NEXT (#$PR_NUMBER)" -m "$PR_TITLE" -m "Previous: $PREVIOUS, bump: $BUMP"
+          git push origin "$NEXT"
+
+  # The image the tag names, built and pushed in the same run that created the tag.
+  #
+  # Not a separate `on: push: tags` workflow: a tag pushed with GITHUB_TOKEN does not trigger
+  # one, so that file would never start. The two alternatives — a PAT so the push counts as a
+  # human's, or `workflow_run` on this workflow's completion — add a long-lived credential to
+  # a repository that pins every action by SHA, or run the default branch's copy of a file the
+  # pull request changing it cannot test. Publishing here makes "every merge is tagged" and
+  # "every tag has an image" the same fact (ADR-0037).
+  publish:
+    name: publish the image
+    needs: tag
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit the tag names, not the branch head: main may already have moved on.
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      # No backend/.env is generated first: the image carries none. The build warms its cache
+      # from the committed template, and a deployment brings its own configuration (ADR-0041).
+      - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+
+      - uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Date stamp for the security refresh
+        id: refresh
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/frankenphp/Dockerfile
+          target: runtime
+          push: true
+          # The version tag is what a human types; the digest is what gets deployed. Both are
+          # published so that `bin/install prod --version vX.Y.Z` can resolve one to the other.
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ needs.tag.outputs.next }}
+            ghcr.io/${{ github.repository }}:latest
+          build-args: |
+            SECURITY_REFRESH=${{ steps.refresh.outputs.date }}
+          # Its own scope, because three workflows now build this image and the default scope
+          # is shared — two of them writing at once is what produced "failed to reserve cache".
+          #
+          # ignore-error, because a cache is an optimisation and a publish is not. The first
+          # run of this job failed while EXPORTING the cache, after building successfully, and
+          # took the push down with it: the tag existed and the image did not, which is exactly
+          # the state ADR-0037 set out to make impossible.
+          cache-from: type=gha,scope=publish
+          cache-to: type=gha,mode=max,scope=publish,ignore-error=true
+
+      # The line an operator copies. Without it, finding the digest means knowing that
+      # `docker buildx imagetools inspect` exists.
+      - name: Record the digest
+        run: |
+          {
+            echo "### ${{ needs.tag.outputs.next }}"
+            echo
+            echo '```'
+            echo "APP_IMAGE=ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}"
+            echo '```'
+            echo
+            echo "Deploy it with: \`bin/install prod --version ${{ needs.tag.outputs.next }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

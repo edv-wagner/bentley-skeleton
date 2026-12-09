@@ -29,7 +29,7 @@ final readonly class LogoutController
 
     public function __invoke(Request $request): JsonResponse
     {
-        $presented = $request->cookies->get(AuthCookies::REFRESH);
+        $presented = $request->cookies->get($this->cookies->refreshName());
 
         ($this->signOut)(\is_string($presented) ? $presented : null);
 

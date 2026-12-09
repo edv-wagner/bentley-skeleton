@@ -42,6 +42,9 @@ abstract class ApiTestCase extends WebTestCase
     protected EntityManagerInterface $em;
     protected Clock $clock;
 
+    /** The cookie names come from app.cookie_prefix, so tests ask for them like the code does. */
+    protected AuthCookies $authCookies;
+
     final protected function setUp(): void
     {
         $this->client = static::createClient();
@@ -49,6 +52,7 @@ abstract class ApiTestCase extends WebTestCase
 
         $this->em = $container->get(EntityManagerInterface::class);
         $this->clock = $container->get(Clock::class);
+        $this->authCookies = $container->get(AuthCookies::class);
     }
 
     /**
@@ -204,7 +208,7 @@ abstract class ApiTestCase extends WebTestCase
      */
     final protected function csrfHeader(): array
     {
-        $cookie = $this->client->getCookieJar()->get(AuthCookies::CSRF);
+        $cookie = $this->client->getCookieJar()->get($this->authCookies->csrfName());
 
         return null === $cookie ? [] : ['HTTP_'.str_replace('-', '_', strtoupper(AuthCookies::CSRF_HEADER)) => $cookie->getValue()];
     }

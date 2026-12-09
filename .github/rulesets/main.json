@@ -1,0 +1,108 @@
+{
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": [
+        "~DEFAULT_BRANCH"
+      ]
+    }
+  },
+  "bypass_actors": [],
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "required_reviewers": [],
+        "require_code_owner_review": false,
+        "dismissal_restriction": {
+          "enabled": false,
+          "allowed_actors": []
+        },
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false,
+        "require_extra_approval_for_unattributed_changes": true,
+        "allowed_merge_methods": [
+          "merge",
+          "squash",
+          "rebase"
+        ]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "ADR required for sensitive changes",
+            "integration_id": 15368
+          },
+          {
+            "context": "architecture contract",
+            "integration_id": 15368
+          },
+          {
+            "context": "dependency advisories",
+            "integration_id": 15368
+          },
+          {
+            "context": "end to end",
+            "integration_id": 15368
+          },
+          {
+            "context": "generated docs are current",
+            "integration_id": 15368
+          },
+          {
+            "context": "internal links resolve",
+            "integration_id": 15368
+          },
+          {
+            "context": "lint, types, tests, build",
+            "integration_id": 15368
+          },
+          {
+            "context": "production install rehearsal",
+            "integration_id": 15368
+          },
+          {
+            "context": "secret scan",
+            "integration_id": 15368
+          },
+          {
+            "context": "semgrep",
+            "integration_id": 15368
+          },
+          {
+            "context": "static analysis",
+            "integration_id": 15368
+          },
+          {
+            "context": "tests",
+            "integration_id": 15368
+          },
+          {
+            "context": "trivy filesystem",
+            "integration_id": 15368
+          },
+          {
+            "context": "trivy image",
+            "integration_id": 15368
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Rector\CodeQuality\Rector\Identical\FlipTypeControlToUseExclusiveTypeRector;
+use Rector\CodeQuality\Rector\If_\ExplicitNullableObjectInstanceRector;
 use Rector\Config\RectorConfig;
 use Rector\Php84\Rector\MethodCall\NewMethodCallWithoutParenthesesRector;
 
@@ -43,14 +43,13 @@ return RectorConfig::configure()
         // services into direct dependents of App\Account\Domain\User, and deptrac rejected
         // both. The null check says exactly what is meant ("the facade found nobody") without
         // naming another context's entity to say it.
-        FlipTypeControlToUseExclusiveTypeRector::class,
+        ExplicitNullableObjectInstanceRector::class,
     ])
     ->withPhpSets()
     ->withPreparedSets(
         deadCode: true,
         codeQuality: true,
         typeDeclarations: true,
-        earlyReturn: true,
         privatization: true,
     )
     ->withImportNames(importShortClasses: false, removeUnusedImports: true);

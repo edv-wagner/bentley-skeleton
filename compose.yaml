@@ -14,6 +14,10 @@ services:
       target: dev
       args:
         WITH_OTEL: ${WITH_OTEL:-0}
+        # Left at 0 locally so `make up` keeps its cached apt and Go layers — a dev rebuild
+        # should not recompile frankenphp. CI's security job passes the date, which is where
+        # picking up new fixes actually matters. Set it by hand to force a fresh one.
+        SECURITY_REFRESH: ${SECURITY_REFRESH:-0}
     environment:
       APP_ENV: dev
       APP_DEBUG: 1
@@ -75,7 +79,7 @@ services:
     ports:
       - "${DB_PORT:-5432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U bentley -d bentley"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10

@@ -7,6 +7,7 @@ namespace App\Account\Application\Service;
 use App\Account\Domain\User;
 use App\Account\Domain\UserStatus;
 use App\Acl\Application\AclFacade;
+use App\Shared\Domain\SearchTerm;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -61,8 +62,10 @@ final readonly class ListUsersService
             // there would widen the page past what the caller is allowed to see. That is not a
             // thing to leave to a regex in the query builder.
             $qb->andWhere('(u.username LIKE :search OR TEXT(u.id) LIKE :idSearch)')
-                ->setParameter('search', '%'.$search.'%')
-                ->setParameter('idSearch', '%'.strtolower($search).'%');
+                // Trimmed, lowered and with `%`/`_` taken literally; username is citext, so the
+                // lowered pattern still matches any spelling of it.
+                ->setParameter('search', SearchTerm::containsPattern($search))
+                ->setParameter('idSearch', SearchTerm::containsPattern($search));
         }
 
         if ($status instanceof UserStatus) {

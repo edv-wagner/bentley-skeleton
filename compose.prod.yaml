@@ -11,16 +11,64 @@ services:
     # tomorrow, so a "rollback" to a tag is not guaranteed to be a rollback at all.
     image: ${APP_IMAGE:?set APP_IMAGE to a digest-pinned reference}
     build: !reset null
+    # The deployment's configuration, read at runtime (ADR-0041). The image carries no .env of
+    # its own, so this file is the ONLY source of the non-secret settings — HSTS, CORS,
+    # DEFAULT_URI and the rest — and a key missing here fails the boot instead of falling back.
+    # Before this, the container read the .env baked into the image and never saw this file.
+    #
+    # The block below wins over it for every key both name: that is what keeps the topology and
+    # the secret paths in this file rather than in an operator's hands. No secrets in
+    # backend/.env: everything in it is visible in `docker inspect` (ADR-0038).
+    env_file:
+      - ./backend/.env
     environment:
       APP_ENV: prod
       APP_DEBUG: 0
       XDEBUG_MODE: off
-      DATABASE_URL: postgresql://${DB_USER:-bentley_app}@db:5432/${DB_NAME:-bentley}?serverVersion=18&charset=utf8
+      # Discrete connection parameters instead of DATABASE_URL, so the password can come from
+      # the mounted secret: doctrine-bundle refuses an explicit password while a url is set,
+      # and the credential must not sit in a DSN that `docker inspect` prints (ADR-0038).
+      # Emptied, not `!reset`: a reset only removes compose.yaml's value, and the env_file
+      # above would put the template's development DSN straight back.
+      DATABASE_URL: ""
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-bentley}
+      DB_USER: ${DB_USER:-bentley_app}
+      DB_PASSWORD_FILE: /run/secrets/db_password
       REDIS_URL: redis://redis:6379
+      # Spelled out although the template derives it as ${REDIS_URL}. Compose resolves a ${...}
+      # inside an env_file when it starts the container, against THIS block and the shell —
+      # never against a later line of the same file — so the derived value is empty wherever
+      # REDIS_URL is not set here, and every request then fails on "Unsupported Connection".
+      LOCK_DSN: redis://redis:6379
+      # The remaining three secrets are read by `%env(trim:file:...)%` in the when@prod config
+      # blocks. Before this, the secrets below were mounted and never read by anything.
+      APP_SECRET_FILE: /run/secrets/app_secret
+      JWT_PASSPHRASE_FILE: /run/secrets/jwt_passphrase
+      TOTP_SECRET_KEY_FILE: /run/secrets/totp_secret_key
+      # Lexik takes a filesystem path. /run/secrets is a tmpfs Docker populates before the
+      # process starts, so the read-only rootfs is irrelevant — and the private key stays out
+      # of the image, which a published image in a registry makes non-negotiable.
+      JWT_SECRET_KEY: /run/secrets/jwt_private_key
+      JWT_PUBLIC_KEY: /run/secrets/jwt_public_key
     secrets:
       - db_password
       - jwt_passphrase
+      - jwt_private_key
+      - jwt_public_key
       - app_secret
+      - totp_secret_key
+    # Readiness, not the liveness probe inherited from compose.yaml. Dev has to use liveness
+    # because `up --wait` would otherwise deadlock on a database with no schema yet; here the
+    # `migrate` service is a completed-successfully gate ahead of this one, so by the time the
+    # first probe runs the migrations are applied and readiness is the honest question.
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:80/health/ready') === false ? 1 : 0);"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
     volumes: !reset []
     ports: !reset []
     # Terminate TLS at an ingress in front of this and publish only that.
@@ -46,9 +94,14 @@ services:
         limits: {cpus: "2", memory: 512M}
         reservations: {cpus: "0.25", memory: 256M}
     restart: unless-stopped
+    # journald, not json-file: json-file keeps the log per container, so every
+    # `bin/install prod` (which recreates the container) threw away the access log of
+    # everything before it. The host journal is persistent and survives that; `docker logs`
+    # still works, and retention is journald's (ADR-0043). Read old lines with
+    # `journalctl CONTAINER_NAME=<name>` or `journalctl -t <name>`.
     logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "5"}
+      driver: journald
+      options: {tag: "{{.Name}}"}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -64,11 +117,41 @@ services:
     image: ${APP_IMAGE:?set APP_IMAGE to a digest-pinned reference}
     build: !reset null
     command: ["php", "bin/console", "doctrine:migrations:migrate", "--no-interaction", "--allow-no-migration"]
+    # The same configuration as the app, for the same reason: this container boots the whole
+    # prod kernel, and with no .env in the image it has nothing else to boot from. A missing key
+    # fails it — but compose has replaced the app container by then, so that is already an
+    # outage. bin/install resolves the configuration in a throwaway container first (ADR-0041).
+    env_file:
+      - ./backend/.env
     environment:
       APP_ENV: prod
-      DATABASE_URL: postgresql://${DB_OWNER:-bentley_owner}@db:5432/${DB_NAME:-bentley}?serverVersion=18&charset=utf8
+      DATABASE_URL: ""
+      # Both set here for the reason given on the app service. This service had neither before:
+      # it took them from the .env baked into the image.
+      REDIS_URL: redis://redis:6379
+      LOCK_DSN: redis://redis:6379
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-bentley}
+      # The OWNER, not the application role: migrations alter the schema, which the
+      # application deliberately cannot do (ADR-0012).
+      DB_USER: ${DB_OWNER:-bentley_owner}
+      DB_PASSWORD_FILE: /run/secrets/db_owner_password
+      # This container boots the whole prod kernel to run one command, and the when@prod config
+      # resolves these three while it does. A missing file here fails the migration rather than
+      # the request that would otherwise discover it later.
+      APP_SECRET_FILE: /run/secrets/app_secret
+      JWT_PASSPHRASE_FILE: /run/secrets/jwt_passphrase
+      TOTP_SECRET_KEY_FILE: /run/secrets/totp_secret_key
+      JWT_SECRET_KEY: /run/secrets/jwt_private_key
+      JWT_PUBLIC_KEY: /run/secrets/jwt_public_key
     secrets:
       - db_owner_password
+      - app_secret
+      - jwt_passphrase
+      - jwt_private_key
+      - jwt_public_key
+      - totp_secret_key
     restart: "no"
     read_only: true
     tmpfs:
@@ -86,10 +169,19 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-bentley}
       POSTGRES_USER: ${DB_OWNER:-bentley_owner}
+      # Explicitly removed, not just left behind: compose MERGES environment maps, so the dev
+      # file's POSTGRES_PASSWORD would survive alongside the _FILE form below — and the
+      # Postgres entrypoint refuses to start when both are set, with
+      # "both POSTGRES_PASSWORD and POSTGRES_PASSWORD_FILE are set (but are exclusive)".
+      POSTGRES_PASSWORD: !reset null
       POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password
       POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=und-x-icu"
     secrets:
       - db_owner_password
+      # The application role's password in raw form, so docker/postgres/app-role.sql can read
+      # it inside the container. Passing it as a psql argument or an env var would put a
+      # credential in the host's process list; a mounted file never leaves the container.
+      - db_password
     ports: !reset []
     volumes:
       # Postgres 18+ expects the mount at /var/lib/postgresql, NOT at .../data:
@@ -104,13 +196,25 @@ services:
       resources:
         limits: {cpus: "2", memory: 1G}
     restart: unless-stopped
+    # journald, not json-file: json-file keeps the log per container, so every
+    # `bin/install prod` (which recreates the container) threw away the access log of
+    # everything before it. The host journal is persistent and survives that; `docker logs`
+    # still works, and retention is journald's (ADR-0043). Read old lines with
+    # `journalctl CONTAINER_NAME=<name>` or `journalctl -t <name>`.
     logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "5"}
+      driver: journald
+      options: {tag: "{{.Name}}"}
 
   redis:
     image: redis:8-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    # As the redis user, not as root. With cap_drop: [ALL] the container loses DAC_OVERRIDE,
+    # and root without that capability is bound by file permissions like anyone else — so the
+    # default root process could not write to /data, which the image owns as redis:redis. The
+    # server then died on "Can't open or create append-only dir appendonlydir: Permission
+    # denied", restarting forever. Running as the owner needs no capability at all, which is
+    # the better answer than handing DAC_OVERRIDE back.
+    user: redis
     ports: !reset []
     volumes:
       - redis_data:/data
@@ -128,12 +232,22 @@ services:
     profiles: ["backup"]
     image: postgres:18-alpine
     entrypoint: ["/bin/sh", "-c"]
-    command: >
-      'pg_dump --format=custom --compress=9
-       --file=/backups/bentley-$$(date +%Y%m%dT%H%M%SZ).dump
-       "postgresql://${DB_OWNER:-bentley_owner}@db:5432/${DB_NAME:-bentley}"'
+    # One line for sh -c, so PGPASSWORD is set for pg_dump alone. Every continuation line sits
+    # at the same indentation on purpose: in a folded block, a line indented further keeps its
+    # line break, and this used to reach the shell as four separate commands — pg_dump ran
+    # with no target and no password, and the backup never worked.
+    command:
+      - >-
+        PGPASSWORD="$$(cat /run/secrets/db_owner_password)"
+        pg_dump --format=custom --compress=9
+        --file=/backups/bentley-$$(date +%Y%m%dT%H%M%SZ).dump
+        "postgresql://${DB_OWNER:-bentley_owner}@db:5432/${DB_NAME:-bentley}"
     environment:
-      PGPASSFILE: /run/secrets/db_owner_password
+      # Nothing here: the password is read inside the container, below. PGPASSFILE would be
+      # the obvious choice and does not work — Docker mounts secrets world-readable (0644 on
+      # Linux, and `mode:` is ignored for file secrets outside swarm), while libpq REFUSES a
+      # password file with group or world access. It says so only as "no password supplied".
+      PGDATABASE: ${DB_NAME:-bentley}
     secrets:
       - db_owner_password
     volumes:
@@ -146,6 +260,11 @@ services:
   node:
     profiles: ["never"]
 
+# All file-backed and all written by `bin/install prod --init`, which never overwrites one
+# that exists. Every one holds a bare value, read either by Postgres itself or through
+# %env(trim:file:...)%. docker/secrets/ is gitignored except .gitkeep, and it is the directory
+# to back up: losing jwt_private_key logs everyone out, losing totp_secret_key makes every
+# stored TOTP factor unreadable (ADR-0029).
 secrets:
   db_password:
     file: ./docker/secrets/db_password
@@ -153,8 +272,14 @@ secrets:
     file: ./docker/secrets/db_owner_password
   jwt_passphrase:
     file: ./docker/secrets/jwt_passphrase
+  jwt_private_key:
+    file: ./docker/secrets/jwt_private_key
+  jwt_public_key:
+    file: ./docker/secrets/jwt_public_key
   app_secret:
     file: ./docker/secrets/app_secret
+  totp_secret_key:
+    file: ./docker/secrets/totp_secret_key
 
 volumes:
   db_data:

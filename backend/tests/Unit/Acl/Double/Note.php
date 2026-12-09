@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Unit\Acl\Double;
 
-use App\Acl\Domain\AclParentAware;
+use App\Shared\Domain\AclParentAware;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Uid\UuidV7;
 

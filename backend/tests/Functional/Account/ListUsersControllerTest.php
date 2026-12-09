@@ -111,6 +111,27 @@ final class ListUsersControllerTest extends ApiTestCase
     }
 
     /**
+     * What the caller typed is a term, not a LIKE pattern: `_` matches only an underscore, and
+     * whitespace pasted around the name is dropped.
+     */
+    public function testTheSearchTermIsTakenLiterallyAndTrimmed(): void
+    {
+        $caller = $this->permittedCaller();
+        $needle = $this->createUser('literal');
+
+        $this->logIn($caller);
+        // `literal_` would match every `literal-<suffix>` if `_` were a wildcard; no username
+        // holds an underscore right after the label, so a literal match finds nobody.
+        $this->json('GET', '/api/v1/admin/users?q='.urlencode('literal_'));
+        self::assertResponseIsSuccessful();
+        self::assertSame([], $this->column($this->pageJson()['items'], 'username'));
+
+        $this->json('GET', '/api/v1/admin/users?q='.urlencode('  '.strtoupper($needle->username())."\n"));
+        self::assertResponseIsSuccessful();
+        self::assertSame([$needle->username()], $this->column($this->pageJson()['items'], 'username'));
+    }
+
+    /**
      * The whole point of searching by id: a fragment, not the full value.
      *
      * The tail is used deliberately. UUIDv7 ids are time-ordered, so accounts created in the

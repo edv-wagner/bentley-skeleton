@@ -8,6 +8,16 @@
 
 	frankenphp
 
+	# Production sits behind the shared Caddy ingress, which overwrites X-Forwarded-For with
+	# the address it saw. Trusting private ranges (the ingress is on the compose network) makes
+	# `client_ip` in the access log that real address instead of the ingress (ADR-0043). Strict
+	# reads X-Forwarded-For right to left, so a client-supplied prefix cannot win. The app
+	# publishes no ports, so nothing but the ingress can reach this listener in production.
+	servers {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+	}
+
 	# Certificates are terminated upstream in production; inside the container we speak
 	# plain HTTP on the port compose maps.
 	auto_https off
@@ -23,21 +33,74 @@
 
 	encode zstd gzip
 
-	# The SPA is a static bundle with hashed filenames — safe to cache hard. index.html is
-	# not, or clients pin themselves to an old build.
-	@immutable path /assets/*
-	header @immutable Cache-Control "public, max-age=31536000, immutable"
-
-	@html path / /index.html
-	header @html Cache-Control "no-cache"
-
-	# Never serve dotfiles, whatever ends up in public/.
+	# Never serve dotfiles, whatever ends up in public/. A `handle` rather than a bare
+	# `respond`: Caddy orders `respond` after `handle`, so the SPA fallback below would
+	# otherwise answer first.
 	@dotfiles path /.*
-	respond @dotfiles 404
+	handle @dotfiles {
+		respond 404
+	}
 
-	php_server {
-		# SPA routing: a path that is not a real file and not an API route falls through to
-		# index.html so the Vue router can handle it.
-		try_files {path} /index.php /index.html
+	# Symfony owns exactly these paths. Everything else belongs to the SPA.
+	#
+	# The split is by path, not by "does a file exist": this used to be a single php_server
+	# with `try_files {path} /index.php /index.html`, and /index.php always exists — so every
+	# Vue route (/, /login, …) reached Symfony and came back 404, and the index.html fallback
+	# was unreachable. Development never showed it, because there the SPA is served by Vite
+	# on :5173 and this container only ever sees /api and /health.
+	@backend path /api/* /health/* /metrics /index.php
+	handle @backend {
+		php_server
+	}
+
+	handle {
+		# The SPA's security headers. Static files never reach PHP, so SecurityHeadersSubscriber
+		# does not see them and these are set here instead (ADR-0044). They are not the
+		# API's headers copied over: the API sends `default-src 'none'`, while the SPA runs scripts
+		# and loads its own stylesheet, fonts and images.
+		#
+		# script-src has no 'unsafe-inline': the theme script is a file (public/theme-init.js).
+		# There is no 'wasm-unsafe-eval' and no worker-src: a feature that needs WebAssembly or a
+		# Web Worker adds them here, deliberately. img-src has blob: and data: for previews a screen
+		# builds in the browser. The policy loads nothing from another origin, so connect-src and
+		# the rest stay on 'self'.
+		# style-src has no 'unsafe-inline' either: measured with menus, dialogs and every route
+		# open, nothing in the SPA needs it (styles come from the bundle's stylesheet, and the
+		# UI library positions elements through the CSSOM, which a policy does not block).
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+			X-Content-Type-Options nosniff
+			X-Frame-Options DENY
+			Referrer-Policy strict-origin-when-cross-origin
+			Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), usb=(), xr-spatial-tracking=()"
+			Cross-Origin-Opener-Policy same-origin
+		}
+
+		# HSTS follows the same two settings as the API, so a deployment has one switch. Off
+		# unless SECURITY_HSTS_ENABLED is set in the container's environment, as it is in
+		# production through the env_file; in development it is not, and http://localhost must
+		# not be pinned to https. Caddy reads the value as text, so it has to be 1 (what
+		# bin/install and .env.example write); `true`, `on` and `yes` work too. Anything else
+		# leaves the SPA without HSTS while PHP might still send it — deploy-smoke compares the two.
+		@hsts expression `"{$SECURITY_HSTS_ENABLED:0}" in ["1", "true", "on", "yes"]`
+		header @hsts Strict-Transport-Security "max-age={$SECURITY_HSTS_MAX_AGE:31536000}; includeSubDomains"
+
+		# The SPA is a static bundle with hashed filenames — safe to cache hard. Everything
+		# else is not, above all index.html, or clients pin themselves to an old build.
+		@immutable path /assets/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		@revalidate not path /assets/*
+		header @revalidate Cache-Control "no-cache"
+
+		# SPA routing: a path that is not a real file falls through to index.html so the Vue
+		# router can handle it. Not under /assets/: a missing hashed bundle must be a 404, not
+		# an HTML page cached as immutable JavaScript.
+		@spa {
+			not path /assets/*
+			not file
+		}
+		rewrite @spa /index.html
+
+		file_server
 	}
 }

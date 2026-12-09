@@ -17,6 +17,8 @@ defineProps<{
   autocomplete?: string
   error?: string
   hint?: string
+  /** The value is wrong and a message elsewhere says so: red, and announced, without a text of its own. */
+  invalid?: boolean
 }>()
 </script>
 
@@ -28,7 +30,7 @@ defineProps<{
       v-model="model"
       :type="type ?? 'text'"
       :autocomplete="autocomplete"
-      :aria-invalid="error ? 'true' : undefined"
+      :aria-invalid="error || invalid ? 'true' : undefined"
       :aria-describedby="error ? `${id}-error` : hint ? `${id}-hint` : undefined"
     />
     <p v-if="hint && !error" :id="`${id}-hint`" class="text-xs text-muted-foreground">

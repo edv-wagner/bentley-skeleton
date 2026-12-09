@@ -61,10 +61,15 @@ final class LoginRateLimitTest extends KernelTestCase
             $retryAfter,
             'Retry-After must reflect the real ~900 s window reset, not the old ~180 s drip estimate.',
         );
+        // 901, not 900: symfony/rate-limiter reports the reset instant rounded UP to the whole
+        // second (FixedWindowLimiter measures from floor(now), Window::calculateTimeForTokens
+        // ceils), so a window opened at t.4 resets at ceil(t.4 + 900) — one second past the
+        // interval as seen from time(). Rounding up is the safe direction: a client that waits
+        // exactly Retry-After is never early.
         self::assertLessThanOrEqual(
-            900,
+            901,
             $retryAfter,
-            'Retry-After cannot exceed the 15-minute interval.',
+            'Retry-After cannot exceed the 15-minute interval plus the one second it is rounded up by.',
         );
 
         self::assertSame(0, $rejected->getRemainingTokens(), 'A full window leaves no remaining tokens.');

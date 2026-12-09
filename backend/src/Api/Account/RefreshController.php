@@ -32,7 +32,7 @@ final readonly class RefreshController
 
     public function __invoke(Request $request): JsonResponse
     {
-        $presented = $request->cookies->get(AuthCookies::REFRESH);
+        $presented = $request->cookies->get($this->cookies->refreshName());
 
         $session = ($this->refresh)(
             \is_string($presented) ? $presented : '',

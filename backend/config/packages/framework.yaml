@@ -8,6 +8,59 @@ framework:
     #esi: true
     #fragments: true
 
+    # Production sits behind the shared Caddy ingress, so the peer of every request is the
+    # ingress (172.18.x), not the client. Trusting it is what makes getClientIp() return the
+    # real address the ingress writes into X-Forwarded-For: the rate limiter keys on it
+    # (otherwise every caller shares one bucket and one bad actor locks everyone out) and
+    # the audit and security_event rows record it.
+    #
+    # Named explicitly because Symfony's default reads SYMFONY_TRUSTED_PROXIES, and
+    # backend/.env has always carried TRUSTED_PROXIES — so until ADR-0043 the setting was read
+    # by nothing and every row recorded the ingress.
+    #
+    # Only X-Forwarded-For. Trusting X-Forwarded-Proto/-Port/-Host would change isSecure()
+    # and the generated URLs, which is its own change with its own risk.
+    trusted_proxies: '%env(default::TRUSTED_PROXIES)%'
+    trusted_headers: ['x-forwarded-for']
+
+    # Requests whose Host is not on this list are refused with 400 before any controller runs,
+    # so a forged Host cannot end up in a link or a cache key that PHP builds. What Caddy
+    # serves itself (the SPA, its assets) never reaches PHP and is not checked. Named explicitly
+    # for the same reason as TRUSTED_PROXIES: Symfony's default reads SYMFONY_TRUSTED_HOSTS,
+    # so until ADR-0043 backend/.env's TRUSTED_HOSTS was read by nothing.
+    #
+    # Loopback is always allowed: 127.0.0.1 and localhost. The callers that live in the
+    # container — the healthchecks, bin/install, the deploy smoke, the operator's verify
+    # script — ask http://127.0.0.1/…, and production's TRUSTED_HOSTS names only the domain.
+    # Without these two entries the first deploy would mark the app unhealthy and abort.
+    # Allowing them costs nothing: the ingress forwards only the real domain, and "localhost"
+    # in a link helps no attacker. The cost is that a client which reaches the container can
+    # pass the check with `Host: localhost`. The app publishes no ports and the ingress
+    # forwards only the real domain, so in production no outside client can (ADR-0043).
+    #
+    # That covers callers on loopback ONLY. Whatever reaches the container under another name
+    # gets 400 once TRUSTED_HOSTS names only the domain: a scraper on the compose bridge
+    # sending `Host: app`, an ingress health check that sends the upstream address, `[::1]`,
+    # and a domain written with a trailing dot. Such a caller sends the public domain as its
+    # Host, or its name goes into TRUSTED_HOSTS (docs/OPERATIONS.md, Observability).
+    #
+    # A comma-separated string, not a YAML list, so TRUSTED_HOSTS may itself be a list of
+    # patterns. Every entry must be non-empty: an empty one — an unset TRUSTED_HOSTS, a stray
+    # comma — compiles to a pattern that matches every host. That is Symfony's own default,
+    # and bin/install checks for it before and after a deploy.
+    trusted_hosts: '^127\.0\.0\.1$,^localhost$,%env(default::TRUSTED_HOSTS)%'
+
+# Production reads the secret from the mounted Docker secret rather than the environment.
+# An environment variable is visible in `docker inspect` and in /proc/<pid>/environ of every
+# child process, which is the exposure docs/SECURITY.md A05 chose Docker secrets to avoid
+# (ADR-0038).
+#
+# `trim:` is not cosmetic: `file:` returns the file verbatim, so a trailing newline — which
+# every editor adds — would silently become part of the secret.
+when@prod:
+    framework:
+        secret: '%env(trim:file:APP_SECRET_FILE)%'
+
 when@test:
     framework:
         test: true
