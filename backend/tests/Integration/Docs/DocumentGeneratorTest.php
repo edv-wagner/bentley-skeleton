@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Integration\Docs;
 
 use App\Acl\Domain\PermissionCatalog;
-use App\Api\Display\ListDisplayItemsController;
+use App\Api\Account\MeController;
 use App\Platform\Infrastructure\Docs\EndpointInventoryGenerator;
 use App\Shared\Application\Docs\DocumentGenerator;
 use App\Tests\Support\DocumentGenerators;
@@ -136,7 +136,7 @@ final class DocumentGeneratorTest extends KernelTestCase
     public function testTheEndpointInventoryListsOurRoutesAndLeavesBundleRoutesOut(): void
     {
         $routes = new RouteCollection();
-        $routes->add('ours', new Route('/api/v1/display/items', ['_controller' => ListDisplayItemsController::class]));
+        $routes->add('ours', new Route('/api/v1/auth/me', ['_controller' => MeController::class]));
         $routes->add('bundle', new Route('/api/doc.json', ['_controller' => 'nelmio_api_doc.controller.swagger']));
 
         $router = self::createStub(RouterInterface::class);
@@ -145,7 +145,7 @@ final class DocumentGeneratorTest extends KernelTestCase
 
         self::assertTrue(EndpointInventoryGenerator::lists($routes->get('ours') ?? self::fail('no route')));
         self::assertFalse(EndpointInventoryGenerator::lists($routes->get('bundle') ?? self::fail('no route')));
-        self::assertStringContainsString('`/api/v1/display/items`', $content);
+        self::assertStringContainsString('`/api/v1/auth/me`', $content);
         self::assertStringNotContainsString('/api/doc.json', $content);
     }
 
