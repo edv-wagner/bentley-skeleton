@@ -1,0 +1,17 @@
+# npm advisories we have consciously accepted, each with an EXPIRY DATE — read by
+# bin/npm-audit.mjs, which fails again the day after the date. Same rule as .trivyignore: an
+# ignore with no end date is a vulnerability somebody stopped looking at.
+#
+# Format:
+#   GHSA-xxxx-xxxx-xxxx exp:YYYY-MM-DD
+#   # why it is accepted, and what would change that
+#
+# Before adding an entry, check that no fixed release exists. A finding with a fix is updated,
+# not accepted.
+
+GHSA-vfj7-8cjw-p6xm exp:2027-01-11
+# braces: stack exhaustion on deeply nested patterns. Reached only through fast-glob and
+# micromatch in @vue/eslint-config-typescript — lint tooling that is never shipped and never
+# fed patterns from outside this repository. No fixed release exists: every braces version up
+# to the newest, 3.0.3, is affected, and npm's own "fix" is downgrading the lint config from
+# 14.9.0 to 14.0.1. Accepted 2026-10-11. Re-check when braces or fast-glob ships a fix.

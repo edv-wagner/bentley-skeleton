@@ -19,8 +19,16 @@ env:
   PHP_VERSION: '8.5'
 
 jobs:
+  # Skips the jobs below on a documentation-only change (see scope.yml).
+  scope:
+    uses: ./.github/workflows/scope.yml
+
   static-analysis:
     name: static analysis
+    needs: scope
+    # Fail open: skip only on an explicit "docs only". If scope itself fails, its output is
+    # empty and the job runs; a skipped required check would count as passed (ADR-0039).
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,6 +102,10 @@ jobs:
 
   tests:
     name: tests
+    needs: scope
+    # Fail open: skip only on an explicit "docs only". If scope itself fails, its output is
+    # empty and the job runs; a skipped required check would count as passed (ADR-0039).
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-latest
 
     services:

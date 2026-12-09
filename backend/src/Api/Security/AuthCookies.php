@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Api\Security;
 
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Cookie;
 
 /**
@@ -26,19 +27,13 @@ use Symfony\Component\HttpFoundation\Cookie;
  * The price of the single-origin approach is that the SPA and the API must share an origin.
  * In development the Vite proxy provides that; a genuinely separate SPA domain needs the
  * Bearer-header mode instead.
+ *
+ * The names derive from `app.cookie_prefix` (ADR-0042). Every reader asks this class for them
+ * instead of spelling them out, so the prefix lives in one parameter rather than in a dozen
+ * string literals.
  */
 final readonly class AuthCookies
 {
-    public const string ACCESS = '__Host-bentley_at';
-    public const string REFRESH = 'bentley_rt';
-
-    /**
-     * Readable by JavaScript on purpose — it is the double-submit CSRF value, and the SPA has
-     * to echo it in a header. It is not a credential: possession alone proves nothing without
-     * the HttpOnly cookies.
-     */
-    public const string CSRF = '__Host-bentley_csrf';
-
     public const string CSRF_HEADER = 'X-CSRF-Token';
 
     /** Scoped so the refresh cookie is never sent to ordinary endpoints. */
@@ -47,8 +42,18 @@ final readonly class AuthCookies
     /** @var 'lax'|'none'|'strict' */
     private string $sameSite;
 
-    public function __construct(string $sameSite = Cookie::SAMESITE_STRICT)
+    /**
+     * @param string $prefix `app.cookie_prefix`. Lower-case letters, digits, `_` and `-` only:
+     *                       it becomes part of a cookie name, where a space, `;` or `=` would
+     *                       split the header, and the SPA matches the name literally.
+     */
+    public function __construct(private string $prefix, string $sameSite = Cookie::SAMESITE_STRICT)
     {
+        // \z, not $: $ also matches before a trailing newline, and "bentley\n" would pass.
+        if (1 !== preg_match('/^[a-z0-9_-]+\z/', $prefix)) {
+            throw new InvalidArgumentException(\sprintf('app.cookie_prefix must match [a-z0-9_-]+, got "%s".', $prefix));
+        }
+
         // Narrowed at the boundary rather than trusted: this arrives from an environment
         // variable, and a typo silently downgrading SameSite from Strict to nothing is
         // exactly the kind of misconfiguration that never announces itself.
@@ -59,19 +64,40 @@ final readonly class AuthCookies
         };
     }
 
+    public function accessName(): string
+    {
+        return '__Host-'.$this->prefix.'_at';
+    }
+
+    /** No `__Host-`: the prefix would force `Path=/`, and this cookie is scoped (ADR-0031). */
+    public function refreshName(): string
+    {
+        return $this->prefix.'_rt';
+    }
+
+    /**
+     * Readable by JavaScript on purpose — it is the double-submit CSRF value, and the SPA has
+     * to echo it in a header. It is not a credential: possession alone proves nothing without
+     * the HttpOnly cookies.
+     */
+    public function csrfName(): string
+    {
+        return '__Host-'.$this->prefix.'_csrf';
+    }
+
     public function access(string $token, int $ttlSeconds): Cookie
     {
-        return $this->build(self::ACCESS, $token, $ttlSeconds, '/', httpOnly: true);
+        return $this->build($this->accessName(), $token, $ttlSeconds, '/', httpOnly: true);
     }
 
     public function refresh(string $token, int $ttlSeconds): Cookie
     {
-        return $this->build(self::REFRESH, $token, $ttlSeconds, self::REFRESH_PATH, httpOnly: true);
+        return $this->build($this->refreshName(), $token, $ttlSeconds, self::REFRESH_PATH, httpOnly: true);
     }
 
     public function csrf(string $token, int $ttlSeconds): Cookie
     {
-        return $this->build(self::CSRF, $token, $ttlSeconds, '/', httpOnly: false);
+        return $this->build($this->csrfName(), $token, $ttlSeconds, '/', httpOnly: false);
     }
 
     /**
@@ -80,9 +106,9 @@ final readonly class AuthCookies
     public function cleared(): array
     {
         return [
-            $this->build(self::ACCESS, '', -1, '/', httpOnly: true),
-            $this->build(self::REFRESH, '', -1, self::REFRESH_PATH, httpOnly: true),
-            $this->build(self::CSRF, '', -1, '/', httpOnly: false),
+            $this->build($this->accessName(), '', -1, '/', httpOnly: true),
+            $this->build($this->refreshName(), '', -1, self::REFRESH_PATH, httpOnly: true),
+            $this->build($this->csrfName(), '', -1, '/', httpOnly: false),
         ];
     }
 

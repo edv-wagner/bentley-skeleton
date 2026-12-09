@@ -4,9 +4,25 @@
 # left untouched, so values a developer or an operator already set are never clobbered.
 #
 # Only needs openssl + perl — no PHP, no container. Run from the repo root or anywhere under
-# it. Production does NOT run this: it provisions the secrets as real environment variables
-# or Docker secrets (see docs/adr/0028-environment-via-env-example-never-committed-env.md).
+# it. Production does NOT run this: the operator writes backend/.env from the template, and
+# compose passes it to the containers at runtime (docs/OPERATIONS.md, ADR-0041). The image
+# build does not need it either — it warms its cache from the template itself and carries no
+# .env (ADR-0041), which is why the `--placeholder` mode this script used to have is gone.
 set -euo pipefail
+
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $arg" >&2
+      echo "usage: bin/generate-env" >&2
+      exit 2
+      ;;
+  esac
+done
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -30,17 +46,20 @@ cp backend/.env.example backend/.env
 rm -f backend/config/jwt/private.pem backend/config/jwt/public.pem
 
 # Fresh per-machine secrets. openssl rand is available on macOS and every Linux CI runner.
-#
+APP_SECRET="$(openssl rand -hex 16)"
+JWT_PASSPHRASE="$(openssl rand -hex 32)"
+# 32 raw bytes -> base64 is the 44-char form SodiumSecretBox expects (32 bytes once decoded).
+TOTP_SECRET_KEY="$(openssl rand -base64 32)"
+
 # The secret is passed to perl through the ENVIRONMENT, never interpolated into the perl
 # source. base64 output of `openssl rand -base64` contains '/' and '+', and a '/' inside
 # `s/.../value/` would terminate the substitution early and abort perl with
 # "Unknown regexp modifier". Single-quoted perl reading $ENV{...} is immune to any character
 # the secret can contain.
-APP_SECRET="$(openssl rand -hex 16)" perl -pi -e 's/^APP_SECRET=.*/APP_SECRET=$ENV{APP_SECRET}/' backend/.env
-JWT_PASSPHRASE="$(openssl rand -hex 32)" perl -pi -e 's/^JWT_PASSPHRASE=.*/JWT_PASSPHRASE=$ENV{JWT_PASSPHRASE}/' backend/.env
-# 32 raw bytes -> base64 is the 44-char form SodiumSecretBox expects (32 bytes once decoded).
-TOTP_SECRET_KEY="$(openssl rand -base64 32)" perl -pi -e 's/^TOTP_SECRET_KEY=.*/TOTP_SECRET_KEY=$ENV{TOTP_SECRET_KEY}/' backend/.env
+APP_SECRET="$APP_SECRET" perl -pi -e 's/^APP_SECRET=.*/APP_SECRET=$ENV{APP_SECRET}/' backend/.env
+JWT_PASSPHRASE="$JWT_PASSPHRASE" perl -pi -e 's/^JWT_PASSPHRASE=.*/JWT_PASSPHRASE=$ENV{JWT_PASSPHRASE}/' backend/.env
+TOTP_SECRET_KEY="$TOTP_SECRET_KEY" perl -pi -e 's/^TOTP_SECRET_KEY=.*/TOTP_SECRET_KEY=$ENV{TOTP_SECRET_KEY}/' backend/.env
 
 echo "Generated backend/.env from backend/.env.example with fresh secrets."
 echo "Removed any stale JWT keypair (it was encrypted with the previous passphrase)."
-echo "Run \`make up\` next: it regenerates a matching keypair and starts the dev stack."
+echo "Run \`bin/install dev\` next: it regenerates a matching keypair and brings the stack up."

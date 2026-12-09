@@ -24,13 +24,15 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 #[IsGranted('account.read')]
 final readonly class ListSessionsController
 {
-    public function __construct(private ListActiveSessionsService $listSessions)
-    {
+    public function __construct(
+        private ListActiveSessionsService $listSessions,
+        private AuthCookies $cookies,
+    ) {
     }
 
     public function __invoke(#[CurrentUser] AuthenticatedUser $user, Request $request): JsonResponse
     {
-        $current = $request->cookies->get(AuthCookies::REFRESH);
+        $current = $request->cookies->get($this->cookies->refreshName());
 
         return new JsonResponse(SessionListResponse::from(
             ($this->listSessions)($user->id(), \is_string($current) ? $current : null),

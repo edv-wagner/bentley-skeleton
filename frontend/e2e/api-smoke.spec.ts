@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 
+import { ACCESS_COOKIE } from './cookies'
+
 /**
  * The stack is genuinely up, and the security posture survives a real HTTP round trip.
  *
@@ -53,7 +55,7 @@ test.describe('API smoke', () => {
     expect(body).not.toContain('eyJ') // no JWT in the body — that is what the cookie is for
 
     const setCookie = response.headersArray().filter((h) => h.name.toLowerCase() === 'set-cookie')
-    const access = setCookie.find((h) => h.value.startsWith('__Host-bentley_at='))
+    const access = setCookie.find((h) => h.value.startsWith(`${ACCESS_COOKIE}=`))
 
     expect(access, 'the access cookie should be set').toBeTruthy()
     expect(access!.value.toLowerCase()).toContain('httponly')

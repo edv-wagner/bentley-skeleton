@@ -7,7 +7,6 @@ namespace App\Tests\Functional;
 use App\Account\Domain\User;
 use App\Acl\Application\AclFacade;
 use App\Acl\Domain\PermissionCatalog;
-use App\Api\Security\AuthCookies;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 use Symfony\Component\Routing\Route;
@@ -122,7 +121,7 @@ final class IdorRegressionTest extends ApiTestCase
 
         // Bob logs in and we capture his refresh token, standing in for a stolen one.
         $this->logIn($bob);
-        $bobsToken = $this->client->getCookieJar()->get(AuthCookies::REFRESH, '/api/v1/auth')?->getValue();
+        $bobsToken = $this->client->getCookieJar()->get($this->authCookies->refreshName(), '/api/v1/auth')?->getValue();
         self::assertIsString($bobsToken);
 
         // Alice presents it. It IS Bob's token, so it works — and that is exactly why it must

@@ -5,9 +5,9 @@ on:
   push:
     branches: [main]
   schedule:
-    # Nightly. A dependency that was clean yesterday can be a known CVE today, and nobody
+    # Weekly (Friday). A dependency that was clean last week can be a known CVE today, and nobody
     # opens a PR to tell you.
-    - cron: '17 3 * * *'
+    - cron: '17 3 * * 5'
 
 permissions:
   contents: read
@@ -46,9 +46,11 @@ jobs:
         working-directory: backend
         run: composer audit --no-interaction
 
+      # High and critical advisories fail, except those accepted with an expiry date in
+      # .npm-audit-ignore — the same rule .trivyignore applies to Trivy.
       - name: npm audit
         working-directory: frontend
-        run: npm ci && npm audit --audit-level=high
+        run: npm ci && node ../bin/npm-audit.mjs
 
   secrets:
     name: secret scan
@@ -146,14 +148,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # backend/.env is gitignored (ADR-0028). The production image's Dockerfile runs
-      # `cache:warmup --env=prod` at build time, which boots the kernel and needs a .env to
-      # exist — so the build context must contain one. Generate it from .env.example with
-      # fresh dev secrets before the image build; the COPY backend/ /app/ step bakes it in,
-      # exactly as the committed .env did before ADR-0028.
-      - name: Generate backend/.env from the template
-        run: ./bin/generate-env
-
+      # No backend/.env is generated first: the image carries none, and the build warms its
+      # cache from the committed template (ADR-0041). This job builds the same image the publish
+      # job ships — the two differ in what they do with it, not in what is inside it (ADR-0037).
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Today's date, passed into the build below as SECURITY_REFRESH.
@@ -178,8 +175,8 @@ jobs:
           tags: bentley-skeleton:ci
           build-args: |
             SECURITY_REFRESH=${{ steps.refresh.outputs.date }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=security
+          cache-to: type=gha,mode=max,scope=security,ignore-error=true
 
       # Scanning the IMAGE, not just the source: most of what ships is the base image and its
       # system packages, and none of that appears in a filesystem scan of the repository.

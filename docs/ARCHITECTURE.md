@@ -80,7 +80,7 @@ permission `note.read`.
    are wrong without this.
 4. **The authenticator** reads the `__Host-bentley_at` cookie, verifies the RS256 signature,
    and builds the security token from `sub` and `roles`. The token carries **no permission
-   list** (ADR-0011).
+   list** (ADR-0011). The cookie names derive from `app.cookie_prefix` (ADR-0042).
 5. **`RateLimitSubscriber`** applies the route's `#[RateLimit]` policy. Over the limit: 429
    problem+json with `Retry-After`, and the controller never runs.
 6. **`#[IsGranted('note.read', subject: 'note')]`** triggers `AclVoter`, which calls
@@ -166,7 +166,7 @@ sequenceDiagram
     end
     API->>DB: store refresh token HASH (new family)
     API->>DB: SecurityEvent(login_succeeded)
-    API-->>SPA: 204 + Set-Cookie __Host-bentley_at, bentley_rt
+    API-->>SPA: 204 + Set-Cookie __Host-bentley_at, bentley_rt, __Host-bentley_csrf
 ```
 
 The anti-enumeration property is deliberate: the same work and the same response shape

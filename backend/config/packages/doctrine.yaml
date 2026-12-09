@@ -1,6 +1,9 @@
 doctrine:
     dbal:
-        url: '%env(resolve:DATABASE_URL)%'
+        # No `url:` here. Production cannot use one: doctrine-bundle refuses "Setting the
+        # doctrine.dbal.password option while the url one is defined", and production's
+        # password comes from a mounted file rather than from the DSN (ADR-0038). Development
+        # and test keep DATABASE_URL, in their own blocks at the bottom of this file.
         server_version: '18'
         charset: utf8
         profiling_collect_backtrace: '%kernel.debug%'
@@ -15,6 +18,18 @@ doctrine:
         # on every diff for a column that has not changed.
         mapping_types:
             citext: citext
+
+        # `disposable_database` is created by a migration and has no entity, on purpose
+        # (ADR-0033). Two reasons it must stay unmapped, and this filter is what lets it:
+        #
+        #  - The fixtures purger truncates every MAPPED table. A mapped marker would be
+        #    erased by the first `make fixtures`, and the second one would then refuse —
+        #    the permission would delete itself the moment it was used.
+        #  - `doctrine:schema:validate` compares the mapping against the database and CI
+        #    runs it without `--skip-sync`, so an unfiltered unmanaged table fails the build.
+        #
+        # The pattern excludes that one table and nothing else.
+        schema_filter: '~^(?!disposable_database$)~'
 
     orm:
         validate_xml_mapping: true
@@ -58,14 +73,35 @@ doctrine:
                 prefix: 'App\Platform\Domain'
                 alias: Platform
 
+when@dev:
+    doctrine:
+        dbal:
+            url: '%env(resolve:DATABASE_URL)%'
+
 when@test:
     doctrine:
         dbal:
+            url: '%env(resolve:DATABASE_URL)%'
             # "TEST_TOKEN" is typically set by ParaTest
             dbname_suffix: '_test%env(default::TEST_TOKEN)%'
 
 when@prod:
     doctrine:
+        dbal:
+            # Discrete parameters rather than a URL: the password is read from the file Docker
+            # mounts, and doctrine-bundle refuses "Setting the doctrine.dbal.password option
+            # while the url one is defined". A URL cannot carry that. It also keeps the credential out of DATABASE_URL, where
+            # it would show up in `docker inspect` and in any stack trace printing the DSN.
+            #
+            # `trim:` is mandatory: file: returns the trailing newline every editor adds, and a
+            # password with a newline glued to it is simply the wrong password.
+            driver: pdo_pgsql
+            host: '%env(DB_HOST)%'
+            port: '%env(int:DB_PORT)%'
+            dbname: '%env(DB_NAME)%'
+            user: '%env(DB_USER)%'
+            password: '%env(trim:file:DB_PASSWORD_FILE)%'
+
         orm:
             query_cache_driver:
                 type: pool

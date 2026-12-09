@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 
+import { ACCESS_COOKIE } from './cookies'
+
 /**
  * The sign-in flow, in a real browser, through the Vite proxy.
  *
@@ -26,7 +28,7 @@ test.describe('sign in', () => {
 
     // The browser accepted the __Host- cookies and is sending them back.
     const cookies = await page.context().cookies()
-    const access = cookies.find((cookie) => cookie.name === '__Host-bentley_at')
+    const access = cookies.find((cookie) => cookie.name === ACCESS_COOKIE)
 
     expect(access, 'the browser should have stored the access cookie').toBeTruthy()
     expect(access!.httpOnly).toBe(true)
@@ -34,7 +36,7 @@ test.describe('sign in', () => {
     // HttpOnly means script cannot read it. If this ever returns the token, the cookie flag
     // has been lost and an XSS becomes a session theft.
     const readable = await page.evaluate(() => document.cookie)
-    expect(readable).not.toContain('__Host-bentley_at')
+    expect(readable).not.toContain(ACCESS_COOKIE)
 
     // Sign out now lives in the account menu in the shell's top bar, so the menu has to be
     // opened first. exact: true — the account page also has an "Überall abmelden" button, and
@@ -48,7 +50,7 @@ test.describe('sign in', () => {
 
     const afterSignOut = await page.context().cookies()
     const stillThere = afterSignOut.find(
-      (cookie) => cookie.name === '__Host-bentley_at' && cookie.value !== '',
+      (cookie) => cookie.name === ACCESS_COOKIE && cookie.value !== '',
     )
     expect(stillThere, 'signing out must clear the access cookie').toBeFalsy()
   })
@@ -63,7 +65,13 @@ test.describe('sign in', () => {
   test('wrong credentials show the error without revealing whether the account exists', async ({ page }) => {
     await page.goto(`${SPA}/sign-in`)
 
-    await page.getByLabel('Benutzername').fill('admin')
+    // `viewer`, not `admin`, and the account matters less than the budget: the login limiter
+    // allows five attempts per quarter hour per IP and account, every browser sign-in in the
+    // suite shares one IP through the Vite proxy, and `admin` is the account most of them
+    // use. This test runs last alphabetically, so it was the one that collected the 429 that
+    // somebody else's sign-in had earned. The assertion is unchanged — a real account with
+    // the wrong password, which is the case that must look identical to an unknown one.
+    await page.getByLabel('Benutzername').fill('viewer')
     await page.getByLabel('Passwort').fill('definitely-not-the-password')
     await page.getByRole('button', { name: 'Anmelden' }).click()
 

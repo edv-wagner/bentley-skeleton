@@ -15,6 +15,10 @@ defineProps<{
   busy?: boolean
   error?: ApiError | Error | null
   success?: string | null
+  /** Replaces the heading's default size, for a form that has to fit on one phone screen. */
+  titleClass?: string
+  /** The heading's level, for a form that is one section of a page that has its own `h1`. */
+  titleTag?: 'h1' | 'h2'
 }>()
 
 defineEmits<{ submit: [] }>()
@@ -33,7 +37,7 @@ function requestIdFor(error: ApiError | Error | null | undefined): string | unde
 
 <template>
   <form class="space-y-5" novalidate @submit.prevent="$emit('submit')">
-    <h1 class="text-2xl font-semibold tracking-tight">{{ title }}</h1>
+    <component :is="titleTag ?? 'h1'" :class="titleClass ?? 'text-2xl font-semibold tracking-tight'">{{ title }}</component>
 
     <p
       v-if="success"
@@ -58,10 +62,13 @@ function requestIdFor(error: ApiError | Error | null | undefined): string | unde
       <slot />
     </div>
 
-    <Button type="submit" class="w-full" :disabled="busy">
-      {{ busy ? 'Bitte warten…' : submitLabel }}
-    </Button>
+    <!-- A form with more than one way to finish brings its own row of buttons. -->
+    <slot name="actions">
+      <Button type="submit" class="w-full" :disabled="busy">
+        {{ busy ? 'Bitte warten…' : submitLabel }}
+      </Button>
 
-    <slot name="footer" />
+      <slot name="footer" />
+    </slot>
   </form>
 </template>

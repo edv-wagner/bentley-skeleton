@@ -1,8 +1,11 @@
-# Expose your documentation as JSON swagger compliant
-app.swagger:
-    path: /api/doc.json
-    methods: GET
-    defaults: { _controller: nelmio_api_doc.controller.swagger }
+# The OpenAPI description, in the dev stack only (ADR-0040). Production and test answer 404:
+# the file describes every route, including the ones a caller may not use, and nothing in the
+# application or the SPA reads it at runtime — docs/ENDPOINTS.md comes from the router.
+when@dev:
+    app.swagger:
+        path: /api/doc.json
+        methods: GET
+        defaults: { _controller: nelmio_api_doc.controller.swagger }
 
 ## Requires the Asset component and the Twig bundle
 ## $ composer require twig asset

@@ -1,0 +1,698 @@
+#!/usr/bin/env bash
+# Bring an instance up from a fresh checkout — development or production.
+#
+#   bin/install dev  [--no-fixtures] [--check]
+#   bin/install prod [--init] [--version vX.Y.Z | --image REF] [--admin USER] [--check] [--yes]
+#
+# The mode is positional and has no default, deliberately: a defaulted mode is how somebody
+# runs the development path against a production host.
+#
+# Why a script rather than make targets: `make` decides whether to run inside the container or
+# on the host by shelling out ONCE, when it parses the Makefile. `make up migrate` therefore
+# decides "host" before `up` has started anything, and the migration runs against nothing. The
+# sequence below is transcribed from .github/workflows/e2e.yml, which is the only place in the
+# repository that brings the whole stack up and is proven on every pull request. This script
+# never calls make (ADR-0036).
+#
+# Everything here is idempotent. A second run updates; it does not duplicate, and it never
+# overwrites a file that carries state — an existing .env, secret or key is left alone.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+# ---------------------------------------------------------------- arguments
+
+mode=""
+check_only=0
+no_fixtures=0
+do_init=0
+assume_yes=0
+version=""
+image=""
+admin=""
+
+usage() {
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+[ $# -gt 0 ] || usage 2
+
+case "$1" in
+    dev|prod) mode="$1"; shift ;;
+    -h|--help) usage 0 ;;
+    *) echo "first argument must be 'dev' or 'prod', got: $1" >&2; usage 2 ;;
+esac
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --check)       check_only=1 ;;
+        --no-fixtures) no_fixtures=1 ;;
+        --init)        do_init=1 ;;
+        --yes)         assume_yes=1 ;;
+        --version)     version="${2:-}"; shift ;;
+        --image)       image="${2:-}"; shift ;;
+        --admin)       admin="${2:-}"; shift ;;
+        -h|--help)     usage 0 ;;
+        *) echo "unknown option: $1" >&2; usage 2 ;;
+    esac
+    shift
+done
+
+# ---------------------------------------------------------------- output
+
+BOLD=""; DIM=""; RED=""; GREEN=""; RESET=""
+if [ -t 1 ]; then
+    BOLD=$'\033[1m'; DIM=$'\033[2m'; RED=$'\033[31m'; GREEN=$'\033[32m'; RESET=$'\033[0m'
+fi
+
+step()  { printf '%s==>%s %s\n' "$BOLD" "$RESET" "$1"; }
+note()  { printf '    %s%s%s\n' "$DIM" "$1" "$RESET"; }
+ok()    { printf '    %s✓%s %s\n' "$GREEN" "$RESET" "$1"; }
+
+# Every failure names what to do about it. An installer that stops with "exit 1" teaches
+# nothing; the next person then reads this script to find out what it wanted.
+die() {
+    printf '%s✗%s %s\n' "$RED" "$RESET" "$1" >&2
+    shift
+    for line in "$@"; do printf '    %s\n' "$line" >&2; done
+    exit 1
+}
+
+# ---------------------------------------------------------------- shared helpers
+
+COMPOSE=(docker compose)
+[ "$mode" = prod ] && COMPOSE=(docker compose -f compose.yaml -f compose.prod.yaml)
+
+compose() { "${COMPOSE[@]}" "$@"; }
+
+# Console commands always run inside the app container. In prod that container is read-only
+# and unprivileged, which is exactly the environment the command will live in — running it
+# any other way would test something we do not ship.
+console() { compose exec -T app php bin/console "$@"; }
+
+psql_owner() {
+    compose exec -T db psql -v ON_ERROR_STOP=1 -U "$DB_OWNER" -d "$DB_NAME" "$@"
+}
+
+require_command() {
+    command -v "$1" >/dev/null 2>&1 || die "$1 is required but not installed." "${2:-}"
+}
+
+# The container ships no curl, so readiness is polled with PHP from inside it. That also means
+# the probe traverses the same network path the application serves on.
+wait_for_ready() {
+    local attempts=${1:-45} body
+    for _ in $(seq 1 "$attempts"); do
+        body="$(compose exec -T app php -r \
+            'echo (string) @file_get_contents("http://127.0.0.1:80/health/ready");' 2>/dev/null || true)"
+        # The response view maps the service's internal `ready` flag onto `status`, so this
+        # matches what the endpoint actually answers rather than what the service returns.
+        case "$body" in
+            *'"status":"ready"'*) printf '%s' "$body"; return 0 ;;
+        esac
+        sleep 2
+    done
+    printf '%s' "${body:-}"
+    return 1
+}
+
+# ---------------------------------------------------------------- preflight, both modes
+
+preflight_common() {
+    step "Preflight"
+
+    require_command docker "Install Docker Engine or Docker Desktop first."
+    docker compose version >/dev/null 2>&1 \
+        || die "docker compose v2 is required." "This script uses 'docker compose', not the old 'docker-compose'."
+    docker info >/dev/null 2>&1 \
+        || die "The Docker daemon is not reachable." "Start Docker and run this again."
+    require_command openssl "Needed to generate secrets and the JWT keypair."
+    require_command git
+
+    # Running as root would create a tree the developer cannot edit afterwards, and in prod it
+    # is simply unnecessary — everything here goes through the Docker socket.
+    [ "$(id -u)" -ne 0 ] || die "Refusing to run as root." \
+        "Add your user to the docker group instead, so the files this creates stay yours."
+
+    # A placeholder for the syntax check only. compose.prod.yaml declares APP_IMAGE as
+    # required, and at this point it has deliberately not been resolved yet — the image is
+    # chosen further down, after the secrets exist. Validating with a stand-in checks what
+    # this step is for (are the files well-formed) without demanding an answer nobody has yet.
+    APP_IMAGE="${APP_IMAGE:-placeholder@sha256:0000000000000000000000000000000000000000000000000000000000000000}" \
+        compose config -q || die "The compose files do not validate." "Fix that before deploying anything."
+
+    ok "docker, compose, openssl present; compose files valid"
+}
+
+# ---------------------------------------------------------------- dev
+
+install_dev() {
+    preflight_common
+    [ "$check_only" -eq 1 ] && { ok "dev preflight passed"; exit 0; }
+
+    step "Host directories"
+    mkdir -p backend/config/jwt backend/var
+    # Created before compose, because the dev stack mounts a named volume at
+    # frontend/node_modules. If the directory does not exist yet Docker creates it as root, and
+    # `npm ci` on the host then fails on a directory the developer cannot write.
+    mkdir -p frontend/node_modules
+    # The container runs as uid 1000 and writes the JWT keypair and the cache into bind-mounted
+    # source. On macOS Docker Desktop maps ownership, so this only applies to Linux.
+    if [ "$(uname -s)" = "Linux" ] && [ "$(id -u)" -ne 1000 ]; then
+        chown -R 1000:1000 backend/config backend/var 2>/dev/null || die \
+            "backend/config and backend/var must be writable by uid 1000 (the container user)." \
+            "Run: sudo chown -R 1000:1000 backend/config backend/var"
+    fi
+    ok "directories in place"
+
+    step "Environment file"
+    ./bin/generate-env
+
+    step "Git hooks"
+    git config core.hooksPath .githooks
+    ok "hooks active (.githooks)"
+
+    step "Stack"
+    note "building the image and waiting for healthchecks — first run takes a few minutes"
+    # --renew-anon-volumes is not optional: /app/vendor and /app/var are anonymous volumes, and
+    # compose otherwise carries the OLD ones over to the new container after an image rebuild.
+    # The symptom is a missing class from a dependency that is plainly in composer.json.
+    compose up -d --build --wait --renew-anon-volumes
+    ok "containers healthy"
+
+    step "Application"
+    # --skip-if-exists: only generates when bin/generate-env removed a keypair that no longer
+    # matches the passphrase (ADR-0029).
+    console lexik:jwt:generate-keypair --skip-if-exists --no-interaction
+    console doctrine:migrations:migrate --no-interaction --allow-no-migration
+    console app:acl:sync-permissions
+    ok "schema and permission catalogue current"
+
+    if [ "$no_fixtures" -eq 0 ]; then
+        step "Demo dataset"
+        # After the migration, never before: the disposable_database table this mark lives in
+        # is created by one (ADR-0033).
+        console app:database:mark-disposable \
+            --note="bin/install dev on $(hostname) at $(date -u +%FT%TZ)" > /dev/null
+        ok "database marked disposable — fixtures, db-reset and e2e may destroy it"
+
+        # Only on an empty database. `doctrine:fixtures:load` PURGES every table first, so
+        # loading unconditionally would mean a second run of this script silently destroys
+        # whatever the developer has been working on. Re-running an installer must be safe;
+        # `make fixtures` remains the explicit way to ask for a reset.
+        local users
+        users="$(compose exec -T db psql -tAqU bentley -d bentley \
+            -c 'SELECT count(*) FROM "user"' 2>/dev/null | tr -d '[:space:]' || echo 0)"
+        if [ "${users:-0}" = "0" ]; then
+            console doctrine:fixtures:load --no-interaction
+            ok "demo dataset loaded"
+        else
+            note "database already holds $users users — leaving the data alone (make fixtures reloads)"
+        fi
+    else
+        note "skipping fixtures (--no-fixtures); 'make fixtures' will refuse until the database is marked"
+    fi
+
+    step "Readiness"
+    wait_for_ready >/dev/null || die "/health/ready never reported ready." \
+        "docker compose logs --tail=50 app"
+    ok "the application is serving"
+
+    printf '\n%sDone.%s\n' "$BOLD" "$RESET"
+    printf '  API  http://localhost:%s\n' "${APP_PORT:-8080}"
+    printf '  SPA  http://localhost:%s\n' "${SPA_PORT:-5173}"
+    [ "$no_fixtures" -eq 0 ] && printf '  Sign in as admin / editor / viewer with the demo password from backend/fixtures/AppFixtures.php\n'
+    printf '  %smake help%s lists everything else.\n' "$DIM" "$RESET"
+}
+
+# ---------------------------------------------------------------- prod
+
+SECRET_DIR=docker/secrets
+
+# Hex only, and checked rather than assumed: the database passwords are interpolated into SQL
+# by docker/postgres/app-role.sql, and [0-9a-f] needs no escaping there. A hand-written value
+# containing a quote would turn a CREATE ROLE into a syntax error at best.
+assert_hex() {
+    grep -qE '^[0-9a-f]{32,}$' "$1" || die \
+        "$1 must contain a single hex string of at least 32 characters." \
+        "It is interpolated into SQL, where other characters would need escaping." \
+        "Delete the file and re-run with --init to have one generated."
+}
+
+# 0444 on the file, 0700 on the directory — and that combination is deliberate.
+#
+# Compose bind-mounts a file-backed secret with the host's own ownership and mode. The
+# container runs as uid 1000; the person deploying is whoever they are. A 0600 file owned by
+# the deploying user is therefore unreadable inside the container, which surfaces as
+# "Permission denied" from file_get_contents and, one layer up, as a database connection
+# with no password. Chowning to 1000 would need root.
+#
+# So the secrecy lives on the directory: nothing may traverse into docker/secrets, and the
+# files inside it are readable to whoever got that far. Docker mounts as root and is not
+# stopped by the directory, which is exactly the asymmetry wanted here.
+secure_secret_dir() {
+    mkdir -p "$SECRET_DIR"
+    chmod 700 "$SECRET_DIR"
+}
+
+write_secret() {
+    local path="$1" value="$2"
+    [ -e "$path" ] && return 0
+    # printf, not echo: a trailing newline would become part of the passphrase and of the
+    # base64 key. The config reads these through %env(trim:file:...)%, which strips it — but
+    # Postgres reads db_password verbatim, so both ends have to be right.
+    printf '%s' "$value" > "$path"
+    chmod 444 "$path"
+    ok "generated $path"
+}
+
+prod_secrets() {
+    step "Secrets"
+    secure_secret_dir
+
+    local required=(db_password db_owner_password app_secret jwt_passphrase totp_secret_key)
+
+    if [ "$do_init" -eq 1 ]; then
+        # Deliberately not `[ -f x ] && cat x || openssl rand`: if cat failed on an existing
+        # but unreadable file, that form would fall through to generating a NEW password, and
+        # the .pgpass line would then disagree with the role's actual password — an
+        # authentication failure that looks like a typo nobody made.
+        local app_pw owner_pw
+        if [ -f "$SECRET_DIR/db_password" ]; then
+            app_pw="$(cat "$SECRET_DIR/db_password")"
+        else
+            app_pw="$(openssl rand -hex 32)"
+        fi
+        if [ -f "$SECRET_DIR/db_owner_password" ]; then
+            owner_pw="$(cat "$SECRET_DIR/db_owner_password")"
+        else
+            owner_pw="$(openssl rand -hex 32)"
+        fi
+
+        write_secret "$SECRET_DIR/db_password"       "$app_pw"
+        write_secret "$SECRET_DIR/db_owner_password" "$owner_pw"
+        write_secret "$SECRET_DIR/app_secret"        "$(openssl rand -hex 32)"
+        write_secret "$SECRET_DIR/jwt_passphrase"    "$(openssl rand -hex 32)"
+        # 32 raw bytes; SodiumSecretBox refuses anything else and the container fails to build.
+        write_secret "$SECRET_DIR/totp_secret_key"   "$(openssl rand -base64 32)"
+    fi
+
+    local missing=()
+    for name in "${required[@]}"; do
+        [ -s "$SECRET_DIR/$name" ] || missing+=("$SECRET_DIR/$name")
+    done
+    [ ${#missing[@]} -eq 0 ] || die \
+        "These secrets are missing or empty: ${missing[*]}" \
+        "Run 'bin/install prod --init' once to generate them," \
+        "or place your own values there — this script never overwrites an existing file."
+
+    assert_hex "$SECRET_DIR/db_password"
+    assert_hex "$SECRET_DIR/db_owner_password"
+    ok "all secrets present"
+}
+
+prod_keypair() {
+    step "JWT keypair"
+    local priv="$SECRET_DIR/jwt_private_key" pub="$SECRET_DIR/jwt_public_key"
+
+    if [ ! -f "$priv" ]; then
+        [ "$do_init" -eq 1 ] || die "No JWT keypair at $priv." \
+            "Run 'bin/install prod --init' to generate one, or place your own there." \
+            "Without it nobody can sign in: the token issuer has nothing to sign with."
+        openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 \
+            -aes-256-cbc -pass "file:$SECRET_DIR/jwt_passphrase" -out "$priv" 2>/dev/null
+        chmod 444 "$priv"
+        openssl rsa -pubout -in "$priv" -passin "file:$SECRET_DIR/jwt_passphrase" -out "$pub" 2>/dev/null
+        chmod 644 "$pub"
+        ok "generated a 4096-bit keypair encrypted with the stored passphrase"
+    fi
+
+    # Every secret readable by the container user, for the reason in secure_secret_dir().
+    # Applied on every run, so a file written by an earlier version — or by a person — is
+    # brought into line rather than failing at the next deploy.
+    chmod 444 "$SECRET_DIR"/* 2>/dev/null || true
+
+    # An aborted earlier run can leave a private key with no public key beside it, and the
+    # application needs both. Checked separately from the passphrase, because the remedy is
+    # different: this one is derivable, a mismatched passphrase is not.
+    if [ ! -f "$pub" ]; then
+        note "public key missing — deriving it from the private key"
+        openssl rsa -pubout -in "$priv" -passin "file:$SECRET_DIR/jwt_passphrase" -out "$pub" \
+            || die "Could not derive the public key from $priv."
+        chmod 644 "$pub"
+    fi
+
+    # The check that replaces remembering ADR-0029: a private key that does not open with the
+    # current passphrase makes every login fail with `bad decrypt ... pkcs12 cipherfinal error`,
+    # a message that says nothing about the actual cause.
+    #
+    # openssl's own message is kept and shown. Swallowing it conflates "the passphrase is
+    # wrong" with "the file could not be read just then" — and the second happens on a host
+    # where Docker is mounting and unmounting this very directory. Reporting a key rotation
+    # as the cause of a transient read error is how somebody deletes a working keypair.
+    local openssl_error
+    if ! openssl_error="$(openssl rsa -noout -in "$priv" -passin "file:$SECRET_DIR/jwt_passphrase" 2>&1)"; then
+        [ -r "$SECRET_DIR/jwt_passphrase" ] || die \
+            "docker/secrets/jwt_passphrase is not readable right now." \
+            "Nothing was changed. Check the file and its permissions, then run this again."
+        die "The JWT private key cannot be opened with docker/secrets/jwt_passphrase." \
+            "openssl said: ${openssl_error}" \
+            "If they really have drifted apart, every login would fail with 'bad decrypt'." \
+            "To start over — this logs everyone out immediately (ADR-0029):" \
+            "  rm docker/secrets/jwt_private_key docker/secrets/jwt_public_key docker/secrets/jwt_passphrase" \
+            "  bin/install prod --init"
+    fi
+    ok "keypair and passphrase agree"
+}
+
+prod_resolve_image() {
+    step "Image"
+
+    if [ -n "$image" ]; then
+        APP_IMAGE="$image"
+    elif [ -n "$version" ]; then
+        local repo digest
+        repo="$(git remote get-url origin | sed -E 's#(git@github\.com:|https://github\.com/)##; s#\.git$##' | tr '[:upper:]' '[:lower:]')"
+        note "resolving ghcr.io/${repo}:${version} to a digest"
+        digest="$(docker buildx imagetools inspect "ghcr.io/${repo}:${version}" --format '{{.Manifest.Digest}}' 2>/dev/null)" \
+            || die "Cannot read ghcr.io/${repo}:${version}." \
+                   "If the package is private: docker login ghcr.io" \
+                   "If the tag does not exist yet: the publish job runs when a version tag is created (ADR-0037)."
+        APP_IMAGE="ghcr.io/${repo}@${digest}"
+    elif [ -n "${APP_IMAGE:-}" ]; then
+        : # already exported in this shell
+    elif [ -f .env ] && grep -qE '^APP_IMAGE=' .env; then
+        # The digest this instance is already running. Re-deploying the same version is the
+        # common case — applying a migration, picking up a rotated secret — and it should not
+        # require the operator to look up a digest they never chose to change.
+        APP_IMAGE="$(grep -E '^APP_IMAGE=' .env | head -1 | cut -d= -f2-)"
+        note "re-using the pinned image from ./.env"
+    else
+        die "No image given." \
+            "  bin/install prod --version v1.2.3    resolve that release to a digest" \
+            "  bin/install prod --image REF@sha256:…  pin an exact reference"
+    fi
+
+    # A tag is mutable: today's :v1.2.3 and tomorrow's can be different bytes, so a rollback to
+    # a tag is not guaranteed to be a rollback. The whole deployment model rests on this.
+    case "$APP_IMAGE" in
+        *@sha256:*) : ;;
+        *) die "APP_IMAGE must be pinned by digest, got: $APP_IMAGE" \
+               "Use --version, which resolves a release tag to its digest." ;;
+    esac
+
+    # Fail here rather than three phases later inside compose. A pull rather than
+    # `docker manifest inspect`: that command speaks TLS and refuses a plain-HTTP registry
+    # unless told otherwise, which makes it fail against the local registry the CI rehearsal
+    # uses while the daemon itself is perfectly happy to pull from localhost. The pull is not
+    # wasted work either — compose would do it a moment later anyway.
+    if ! docker image inspect "$APP_IMAGE" >/dev/null 2>&1; then
+        docker pull --quiet "$APP_IMAGE" >/dev/null 2>&1 \
+            || die "Cannot pull $APP_IMAGE." \
+                   "If the registry is private: docker login ghcr.io" \
+                   "If the tag was never published: the publish job runs when a version tag is created (ADR-0037)."
+    fi
+
+    # ./.env is what compose reads for ${...} interpolation, so every later `docker compose ps`
+    # or `logs` the operator types resolves to the same image without them exporting anything.
+    local previous=""
+    [ -f .env ] && previous="$(grep -E '^APP_IMAGE=' .env | cut -d= -f2- || true)"
+    {
+        echo "# Written by bin/install. Compose reads this automatically."
+        echo "APP_IMAGE=$APP_IMAGE"
+        echo "DB_NAME=$DB_NAME"
+        echo "DB_USER=$DB_USER"
+        echo "DB_OWNER=$DB_OWNER"
+    } > .env
+
+    if [ -n "$previous" ] && [ "$previous" != "$APP_IMAGE" ]; then
+        # The rollback target, written down at the only moment anybody knows it.
+        printf '%s\t%s\n' "$(date -u +%FT%TZ)" "$previous" >> .deploy-history
+        note "previous image recorded in .deploy-history"
+    fi
+    ok "pinned $APP_IMAGE"
+}
+
+prod_database() {
+    step "Database role and privileges"
+    compose up -d --wait db redis
+    # Before migrate, not after: the migration's audit grant reads bentley.app_role, and a
+    # setting that does not exist yet makes it skip the grant and report success (ADR-0012).
+    psql_owner -v app_role="$DB_USER" -v owner_role="$DB_OWNER" -v db_name="$DB_NAME" \
+        -f - < docker/postgres/app-role.sql > /dev/null
+    ok "role $DB_USER exists, password set, bentley.app_role set on $DB_NAME"
+}
+
+prod_grants() {
+    step "Privilege sweep"
+    # After migrate: ALTER DEFAULT PRIVILEGES only covers tables created later, which is no
+    # help for an upgrade of an existing database. The file ends in assertions, so a sweep that
+    # left the audit log writable fails the deploy instead of shipping it.
+    psql_owner -v app_role="$DB_USER" -f - < docker/postgres/app-grants.sql > /dev/null
+    ok "privileges granted; append-only audit log verified"
+}
+
+# Every complaint names its own consequence, so an operator fixing them one at a time does not
+# have to guess. --yes turns the refusal into warnings. Called with the complaints as arguments;
+# none means nothing to say.
+refuse_unless_yes() {
+    local title="$1" c
+    shift
+    [ $# -gt 0 ] || return 0
+    if [ "$assume_yes" -eq 1 ]; then
+        for c in "$@"; do note "WARNING: $c"; done
+    else
+        die "$title" "$@" "Fix them, or pass --yes to proceed anyway."
+    fi
+}
+
+# The application's view of its own configuration, read from INSIDE a container rather than
+# from backend/.env on the host. Until ADR-0041 the two disagreed: the file said HSTS on and the
+# real domain, the container ran on the .env baked into the image, and this script checked the
+# file and reported success.
+#
+# The probe boots the environment exactly as the application does (Dotenv::bootEnv), so it
+# reports what the code will see — for an image without a .env as for an older one with it.
+#   run   a throwaway container from the image about to be deployed, before anything is replaced
+#   exec  the container that is running now
+prod_effective_config() {
+    local probe='require "vendor/autoload.php";
+        (new Symfony\Component\Dotenv\Dotenv())->bootEnv("/app/.env");
+        foreach (["SECURITY_HSTS_ENABLED", "SECURITY_HSTS_MAX_AGE", "CORS_ALLOW_ORIGIN", "TRUSTED_HOSTS", "DEFAULT_URI", "LOCK_DSN"] as $k) {
+            printf("%s=%s\n", $k, $_SERVER[$k] ?? "");
+        }
+        printf("IMAGE_DOTENV=%s\n", is_file("/app/.env") ? "present" : "absent");'
+    case "$1" in
+        run)  compose run --rm --no-deps -T app php -r "$probe" ;;
+        exec) compose exec -T app php -r "$probe" ;;
+    esac
+}
+
+prod_check_config() {
+    local values lint reason
+
+    # Before the switch, first: can the new image resolve every variable its configuration
+    # names, with the right types? Not a nicety. `compose up` replaces the app container BEFORE
+    # migrate has run, so an image that cannot boot is an outage, not a failed deploy — the old
+    # container is already gone (seen in the rehearsal). That is also why --yes does not
+    # override this one: there is no "proceed anyway" that ends in a running application.
+    if [ "$1" = run ]; then
+        if ! lint="$(compose run --rm --no-deps -T app php bin/console lint:container --resolve-env-vars 2>&1)"; then
+            reason="$(grep -E 'nvironment variable|env var' <<<"$lint" | sed 's/^ *//; s/ *$//' | head -3)"
+            die "This image cannot resolve its configuration; deploying it would replace the running app with one that does not start." \
+                "${reason:-$(tail -5 <<<"$lint")}" \
+                "Compare backend/.env with backend/.env.example. Nothing has been changed yet."
+        fi
+    fi
+
+    values="$(prod_effective_config "$1" 2>&1)" \
+        || die "Could not read the configuration from inside the container." "It said:" "${values:-<nothing>}"
+    value() { sed -n "s/^$1=//p" <<<"$values" | head -1; }
+
+    local complaints=()
+    case "$(value SECURITY_HSTS_ENABLED | tr '[:upper:]' '[:lower:]')" in
+        1|true|on|yes) : ;;
+        *) complaints+=("SECURITY_HSTS_ENABLED is off — without it browsers may downgrade to http, and __Host- cookies will not be sent") ;;
+    esac
+    case "$(value CORS_ALLOW_ORIGIN)" in
+        *localhost*) complaints+=("CORS_ALLOW_ORIGIN still matches localhost — set it to the real SPA origin") ;;
+    esac
+    # Empty is as open as the catch-all: framework.yaml then appends an empty pattern, which
+    # matches every host (ADR-0043). So is an empty ENTRY — a comma at either end, or two in a row —
+    # which the kernel compiles to the same empty pattern. Text can only catch the spellings
+    # listed here; prod_check_trusted_hosts asks the running application, after the deploy.
+    case "$(value TRUSTED_HOSTS)" in
+        ''|'^.*$') complaints+=("TRUSTED_HOSTS still matches everything — tighten it to the real host") ;;
+        ,*|*,|*,,*) complaints+=("TRUSTED_HOSTS has an empty entry (a comma at either end, or two in a row) — an empty pattern matches every host") ;;
+    esac
+    case "$(value DEFAULT_URI)" in
+        ''|http://localhost*|https://localhost*) complaints+=("DEFAULT_URI still points at localhost — links in generated documents will be wrong") ;;
+    esac
+    [ -n "$(value LOCK_DSN)" ] \
+        || complaints+=("LOCK_DSN is empty — every request would fail on 'Unsupported Connection'; compose.prod.yaml is meant to set it")
+
+    refuse_unless_yes "The application would run on development defaults:" ${complaints[@]+"${complaints[@]}"}
+
+    note "DEFAULT_URI=$(value DEFAULT_URI)  HSTS max-age=$(value SECURITY_HSTS_MAX_AGE)s"
+    [ "$(value IMAGE_DOTENV)" = present ] \
+        && note "this image still carries its own .env (built before ADR-0041); keys missing from backend/.env fall back to it"
+    [ ${#complaints[@]} -gt 0 ] || ok "the application sees the production configuration"
+}
+
+# TRUSTED_HOSTS was read by nothing until ADR-0043, so the first deploy after it is the first time
+# the value is enforced — and loopback is always allowed, so the container healthcheck and
+# /health/ready stay green however the pattern is spelled. prod_check_config can only compare
+# text. This asks the running application the two questions that matter, on loopback with a
+# forced Host header: does the host of DEFAULT_URI (the public URL the operator names) get
+# through, and is a name nobody owns refused? The second also catches what no text comparison
+# can ('.*', '^.+$', a stray comma). /health/live because it needs no dependency.
+prod_check_trusted_hosts() {
+    local answers public foreign complaints=()
+
+    answers="$(compose exec -T app php -r '
+        $status = static function (string $host): string {
+            $ctx = stream_context_create(["http" => ["ignore_errors" => true, "header" => "Host: ".$host]]);
+            @file_get_contents("http://127.0.0.1:80/health/live", false, $ctx);
+            return explode(" ", $http_response_header[0] ?? "x none")[1] ?? "none";
+        };
+        $public = parse_url((string) getenv("DEFAULT_URI"), PHP_URL_HOST);
+        printf("public=%s\n", is_string($public) && "" !== $public ? $status($public) : "skipped");
+        printf("foreign=%s\n", $status("trusted-hosts-probe.invalid"));
+    ' 2>/dev/null || true)"
+    public="$(sed -n 's/^public=//p' <<<"$answers")"
+    foreign="$(sed -n 's/^foreign=//p' <<<"$answers")"
+
+    if [ -z "$foreign" ]; then
+        note "the application did not answer the TRUSTED_HOSTS probe; not checked"
+        return 0
+    fi
+    [ "$public" != 400 ] \
+        || complaints+=("TRUSTED_HOSTS refuses the host of DEFAULT_URI: every real request would get 400, and the healthcheck cannot show it because loopback is always allowed")
+    [ "$foreign" = 400 ] \
+        || complaints+=("TRUSTED_HOSTS lets a name nobody owns through (HTTP $foreign instead of 400): the Host check is off")
+
+    refuse_unless_yes "The running application does not apply TRUSTED_HOSTS as intended (its new container is already live):" \
+        ${complaints[@]+"${complaints[@]}"}
+    [ ${#complaints[@]} -gt 0 ] || ok "TRUSTED_HOSTS: the public host gets through, a name nobody owns is refused"
+}
+
+install_prod() {
+    DB_NAME="${DB_NAME:-bentley}"
+    DB_USER="${DB_USER:-bentley_app}"
+    DB_OWNER="${DB_OWNER:-bentley_owner}"
+
+    # Before the preflight, not in it: compose.prod.yaml names this file as an env_file, so
+    # without it the compose syntax check fails too — with a message about compose rather than
+    # about the file that is actually missing.
+    [ -f backend/.env ] || die "backend/.env is missing." \
+        "Production supplies its own (ADR-0028): copy backend/.env.example and set the" \
+        "production values. This script will not generate one here — the generated secrets" \
+        "would be development secrets on a production host."
+
+    preflight_common
+
+    step "Production preconditions"
+    grep -qE '^APP_ENV=prod' backend/.env || die "backend/.env does not set APP_ENV=prod."
+
+    # The VALUES are checked later, inside a container — that is what the application reads.
+    # What only the file can tell is whether it is complete and free of secrets, because compose
+    # hands it to the container as environment (ADR-0041).
+    local complaints=() missing=() key
+    while IFS= read -r key; do
+        grep -qE "^${key}=" backend/.env || missing+=("$key")
+    done < <(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/\1/p' backend/.env.example)
+    # The image carries no .env, so a missing key is not a default: it is a boot failure.
+    [ ${#missing[@]} -eq 0 ] \
+        || complaints+=("missing, though backend/.env.example names them: ${missing[*]} — copy them over and set their production values")
+    # Production reads these three from docker/secrets/ (ADR-0038). Here they would only be
+    # exposed: everything in this file shows up in `docker inspect`.
+    for key in APP_SECRET JWT_PASSPHRASE TOTP_SECRET_KEY; do
+        grep -qE "^${key}=['\"]?[^'\"[:space:]]" backend/.env \
+            && complaints+=("$key is set — production reads it from docker/secrets/, and from here it would be visible in 'docker inspect'; leave it empty")
+    done
+    refuse_unless_yes "backend/.env is not ready for production:" ${complaints[@]+"${complaints[@]}"}
+    [ ${#complaints[@]} -gt 0 ] || ok "backend/.env names every key and holds no secret"
+
+    prod_secrets
+    prod_keypair
+
+    if [ "$check_only" -eq 1 ]; then
+        # The values can only be read through an image. On a host that has deployed before,
+        # ./.env names the one that is running.
+        if [ -f .env ] && grep -qE '^APP_IMAGE=' .env; then
+            step "Configuration as the pinned image sees it"
+            prod_check_config run
+        else
+            note "no image pinned yet — the configuration is read back on deploy, before anything starts"
+        fi
+        ok "prod preflight passed"
+        exit 0
+    fi
+
+    prod_resolve_image
+    export APP_IMAGE DB_NAME DB_USER DB_OWNER
+
+    # Before anything is replaced: a throwaway container from the new image, with the same
+    # env_file and environment the real one will get. A refusal here leaves the running
+    # deployment exactly as it was.
+    step "Configuration as the new image sees it"
+    prod_check_config run
+
+    prod_database
+
+    step "Deploy"
+    note "compose runs migrations to completion before the application starts"
+    compose up -d --wait
+    ok "containers healthy"
+
+    # And read back from what is now running, so the claim is about the live container rather
+    # than about a prediction of it.
+    step "Configuration of the running container"
+    prod_check_config exec
+
+    prod_grants
+
+    step "Permission catalogue"
+    # Deliberately run as the application role rather than the owner: a missing grant surfaces
+    # here, during a deploy somebody is watching, rather than at three in the morning.
+    console app:acl:sync-permissions
+    ok "permission catalogue current"
+
+    step "Verification"
+    local ready
+    ready="$(wait_for_ready)" || die "/health/ready never reported ready." \
+        "docker compose -f compose.yaml -f compose.prod.yaml logs --tail=50 app" "${ready:-}"
+    ok "readiness: database, cache and migrations all up"
+
+    prod_check_trusted_hosts
+
+    # ADR-0033 read back from the running system rather than assumed. A production database
+    # that answers 'disposable' would let the e2e suite and the fixtures wipe it.
+    local disposable
+    disposable="$(compose exec -T app php -r \
+        'echo (string) @file_get_contents("http://127.0.0.1:80/health/disposable");' 2>/dev/null || true)"
+    case "$disposable" in
+        *'"disposable":true'*) die "This database is marked DISPOSABLE." \
+            "That mark permits fixtures, db-reset and the e2e suite to destroy it (ADR-0033)." \
+            "On a production database it must not exist. Remove the row from disposable_database." ;;
+    esac
+    ok "not marked disposable — destructive commands stay refused here"
+
+    if [ -n "$admin" ]; then
+        step "Administrator"
+        console app:account:create-admin --username="$admin" || true
+    fi
+
+    printf '\n%sDeployed.%s\n' "$BOLD" "$RESET"
+    printf '  image     %s\n' "$APP_IMAGE"
+    if [ -s .deploy-history ]; then
+        printf '  rollback  %sbin/install prod --image %s%s\n' "$DIM" "$(tail -1 .deploy-history | cut -f2)" "$RESET"
+    fi
+    printf '  back up   %sdocker/secrets/ — losing jwt_private_key signs everyone out, losing totp_secret_key makes every stored secret unreadable%s\n' "$DIM" "$RESET"
+}
+
+case "$mode" in
+    dev)  install_dev ;;
+    prod) install_prod ;;
+esac

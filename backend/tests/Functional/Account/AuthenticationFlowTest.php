@@ -51,7 +51,7 @@ final class AuthenticationFlowTest extends ApiTestCase
             static fn (?string $header): bool => null !== $header,
         ));
 
-        foreach ([AuthCookies::ACCESS, AuthCookies::REFRESH] as $name) {
+        foreach ([$this->authCookies->accessName(), $this->authCookies->refreshName()] as $name) {
             $header = $this->setCookieFor($setCookies, $name);
 
             self::assertNotNull($header, \sprintf('%s cookie was not set.', $name));
@@ -71,7 +71,7 @@ final class AuthenticationFlowTest extends ApiTestCase
 
         // The refresh cookie is scoped, so the long-lived credential is not attached to every
         // ordinary API request.
-        $refresh = (string) $this->setCookieFor($setCookies, AuthCookies::REFRESH);
+        $refresh = (string) $this->setCookieFor($setCookies, $this->authCookies->refreshName());
         self::assertStringContainsString('path=/api/v1/auth', strtolower($refresh));
 
         // The __Host- prefix and a scoped path are mutually exclusive: a __Host- cookie MUST use
@@ -81,16 +81,37 @@ final class AuthenticationFlowTest extends ApiTestCase
         // always 401'd and sessions died at 10-min idle; ADR-0031). The access cookie is
         // Path=/, so it keeps __Host- and its subdomain-fixation protection. This guard goes red
         // if __Host- is ever re-added to the refresh cookie name.
-        self::assertStringStartsWith('__Host-', (string) $this->setCookieFor($setCookies, AuthCookies::ACCESS), 'The access cookie is Path=/, so it must carry __Host- for its subdomain-fixation protection.');
+        self::assertStringStartsWith('__Host-', (string) $this->setCookieFor($setCookies, $this->authCookies->accessName()), 'The access cookie is Path=/, so it must carry __Host- for its subdomain-fixation protection.');
         self::assertStringStartsNotWith('__Host-', $refresh, \sprintf(
             '%s must not carry the __Host- prefix: __Host- requires Path=/, but the refresh cookie is scoped to /api/v1/auth. A browser discards a __Host- cookie with a non-root path, which silently breaks refresh.',
-            AuthCookies::REFRESH,
+            $this->authCookies->refreshName(),
         ));
 
         // The CSRF value is deliberately readable: the SPA has to echo it in a header, and
         // possession of it alone proves nothing without the HttpOnly cookies.
-        $csrf = (string) $this->setCookieFor($setCookies, AuthCookies::CSRF);
+        $csrf = (string) $this->setCookieFor($setCookies, $this->authCookies->csrfName());
         self::assertStringNotContainsString('httponly', strtolower($csrf), 'The CSRF cookie must be readable by JavaScript; that is how double-submit works.');
+    }
+
+    /**
+     * The literal names, not the ones AuthCookies reports. The SPA and the e2e suite spell
+     * them out (frontend/src/api/cookies.ts), so a change to app.cookie_prefix has to show up
+     * here as a failure before it shows up in production as a CSRF refusal on every write.
+     */
+    public function testTheCookiesCarryTheConfiguredPrefix(): void
+    {
+        $user = $this->createUser('prefix');
+        $this->logIn($user);
+
+        $names = [];
+
+        foreach ($this->client->getResponse()->headers->all('set-cookie') as $header) {
+            $names[] = explode('=', (string) $header, 2)[0];
+        }
+
+        sort($names);
+
+        self::assertSame(['__Host-bentley_at', '__Host-bentley_csrf', 'bentley_rt'], $names);
     }
 
     public function testTokensNeverAppearInTheResponseBody(): void
@@ -192,8 +213,8 @@ final class AuthenticationFlowTest extends ApiTestCase
     {
         $jar = $this->client->getCookieJar();
         $jar->clear();
-        $jar->set(new BrowserKitCookie(AuthCookies::REFRESH, $refreshToken, null, '/api/v1/auth', 'localhost'));
-        $jar->set(new BrowserKitCookie(AuthCookies::CSRF, $csrfToken, null, '/', 'localhost'));
+        $jar->set(new BrowserKitCookie($this->authCookies->refreshName(), $refreshToken, null, '/api/v1/auth', 'localhost'));
+        $jar->set(new BrowserKitCookie($this->authCookies->csrfName(), $csrfToken, null, '/', 'localhost'));
 
         $this->json('POST', '/api/v1/auth/refresh', headers: [
             'HTTP_'.str_replace('-', '_', strtoupper(AuthCookies::CSRF_HEADER)) => $csrfToken,
@@ -202,7 +223,7 @@ final class AuthenticationFlowTest extends ApiTestCase
 
     private function currentRefreshToken(): string
     {
-        $cookie = $this->client->getCookieJar()->get(AuthCookies::REFRESH, '/api/v1/auth');
+        $cookie = $this->client->getCookieJar()->get($this->authCookies->refreshName(), '/api/v1/auth');
         self::assertNotNull($cookie, 'No refresh cookie was set.');
 
         return $cookie->getValue();
@@ -210,7 +231,7 @@ final class AuthenticationFlowTest extends ApiTestCase
 
     private function currentCsrfToken(): string
     {
-        $cookie = $this->client->getCookieJar()->get(AuthCookies::CSRF);
+        $cookie = $this->client->getCookieJar()->get($this->authCookies->csrfName());
         self::assertNotNull($cookie, 'No CSRF cookie was set.');
 
         return $cookie->getValue();
