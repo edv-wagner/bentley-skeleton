@@ -77,6 +77,10 @@ jobs:
           # token that can write to the PR, granted for the sake of a nicer message. The job's
           # exit code is the signal, so comments are off and the permission stays read-only.
           GITLEAKS_ENABLE_COMMENTS: 'false'
+          # The action is free for personal accounts only; under the edv-wagner organisation it
+          # refuses to run without a licence key. It is an organisation secret, and secrets are
+          # never exposed to a step implicitly — it has to be named here.
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
 
   static-security:
     name: semgrep
