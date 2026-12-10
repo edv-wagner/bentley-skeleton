@@ -294,7 +294,7 @@ async function confirmDisable(): Promise<void> {
     <section class="grid gap-4 md:grid-cols-[15rem_1fr] md:gap-8">
       <div>
         <h2 class="text-base font-semibold">Passwort ändern</h2>
-        <p class="mt-1 text-sm text-muted-foreground">Ihre anderen Sitzungen bleiben angemeldet.</p>
+        <p class="mt-1 text-sm text-muted-foreground">Danach sind Sie nur noch auf diesem Gerät angemeldet.</p>
       </div>
       <form
         class="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-card"
