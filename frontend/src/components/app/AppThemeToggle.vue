@@ -9,8 +9,8 @@ const { theme, toggle } = useTheme()
 /**
  * Display names for the stored theme.
  *
- * The values in `Theme` are storage keys — they are written to localStorage and read back by
- * the pre-paint script in index.html — so they are deliberately not translated at the source.
+ * The values in `Theme` are storage keys (written to localStorage and read back by the pre-paint
+ * script in index.html), so they are deliberately not translated at the source.
  * This maps them for the label only.
  */
 const THEME_LABELS: Record<Theme, string> = {
@@ -22,7 +22,7 @@ const THEME_LABELS: Record<Theme, string> = {
 
 <template>
   <Button
-    variant="ghost"
+    variant="outline"
     size="icon"
     :aria-label="`Design wechseln (aktuell ${THEME_LABELS[theme]})`"
     @click="toggle"

@@ -61,3 +61,4 @@ New decision? `make adr TITLE="..."`. See [../cookbook/add-adr.md](../cookbook/a
 | 0043 | [Keep container logs in the host journal and trust the ingress for the client address](0043-keep-container-logs-in-the-host-journal-and-trust-the-ingress-for-the-client-address.md) | proposed |
 | 0044 | [SPA security headers are set by Caddy, under a policy with no inline code](0044-spa-security-headers-are-set-by-caddy-under-a-policy-with-no-inline-code.md) | accepted |
 | 0045 | [Enforce agent rules with committed permissions and hooks, not prose](0045-enforce-agent-rules-with-committed-permissions-and-hooks-not-prose.md) | accepted |
+| 0046 | [Ink & Violet design and help texts behind an info icon](0046-ink-violet-design-and-help-texts-behind-an-info-icon.md) | accepted |

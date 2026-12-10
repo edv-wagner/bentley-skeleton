@@ -47,7 +47,14 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <AppForm title="Anmelden" submit-label="Anmelden" :busy="busy" :error="error" @submit="submit">
+  <AppForm
+    title="Anmelden"
+    subtitle="Willkommen zurück. Melden Sie sich mit Ihrem Konto an."
+    submit-label="Anmelden"
+    :busy="busy"
+    :error="error"
+    @submit="submit"
+  >
     <FormField
       id="username"
       v-model="username"
@@ -62,5 +69,11 @@ async function submit(): Promise<void> {
       type="password"
       autocomplete="current-password"
     />
+
+    <template #footer>
+      <p class="text-center text-sm text-muted-foreground">
+        Passwort vergessen? Ihre Administration kann es zurücksetzen.
+      </p>
+    </template>
   </AppForm>
 </template>

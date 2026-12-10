@@ -1,5 +1,16 @@
 <script setup lang="ts">
-import { ArrowLeft, Copy, KeyRound, LogOut, Pencil, RotateCcw, ShieldCheck, ShieldOff, Trash2 } from 'lucide-vue-next'
+import {
+  ArrowLeft,
+  ChevronDown,
+  Copy,
+  KeyRound,
+  LogOut,
+  Pencil,
+  RotateCcw,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+} from 'lucide-vue-next'
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -18,11 +29,12 @@ import {
   type AdminUserDetail,
   type UserStatus,
 } from '@/api/admin/users'
+import InfoTip from '@/components/InfoTip.vue'
 import ConfirmDialog from '@/components/data/ConfirmDialog.vue'
 import ErrorState from '@/components/data/ErrorState.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -31,6 +43,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -83,7 +102,7 @@ onMounted(async () => {
 const isSelf = (): boolean => user.value?.id === auth.user?.id
 
 const copyId = (id: string): Promise<boolean> =>
-  copy(id, 'ID kopiert.', 'Der Wert steht vollständig auf dieser Seite und lässt sich markieren.')
+  copy(id, 'ID kopiert.', 'Die ID steht vollständig auf dieser Seite und lässt sich markieren.')
 
 const editOpen = ref(false)
 const usernameDraft = ref('')
@@ -143,8 +162,8 @@ const mfaResetOpen = ref(false)
 async function toggleMfaRequired(): Promise<void> {
   const next = !(user.value?.security.mfaRequired ?? false)
   const message = next
-    ? 'MFA wurde für dieses Konto vorgeschrieben.'
-    : 'Die MFA-Pflicht wurde für dieses Konto aufgehoben.'
+    ? 'Zwei-Faktor ist für dieses Konto jetzt Pflicht.'
+    : 'Zwei-Faktor ist für dieses Konto keine Pflicht mehr.'
 
   if ((await run(() => adminSetMfaRequired(id, next), message)).ok) {
     await load()
@@ -152,7 +171,7 @@ async function toggleMfaRequired(): Promise<void> {
 }
 
 async function confirmResetMfa(): Promise<void> {
-  if ((await run(() => adminResetMfa(id), 'MFA wurde zurückgesetzt.')).ok) {
+  if ((await run(() => adminResetMfa(id), 'Zwei-Faktor wurde zurückgesetzt.')).ok) {
     mfaResetOpen.value = false
     await load()
   }
@@ -207,13 +226,13 @@ const statusVariant: Record<UserStatus, 'success' | 'warning' | 'destructive' | 
 const statusLabel = (value: UserStatus): string =>
   USER_STATUSES.find((s) => s.value === value)?.label ?? value
 
-const formatDateTime = (iso: string | null): string =>
-  iso === null ? '—' : new Date(iso).toLocaleString('de-DE')
+const formatDateTime = (iso: string | null, empty = 'nie'): string =>
+  iso === null ? empty : new Date(iso).toLocaleString('de-DE')
 </script>
 
 <template>
   <div class="space-y-6">
-    <Button variant="ghost" size="sm" class="-ml-2" @click="router.push({ name: 'admin-users' })">
+    <Button variant="ghost" size="sm" class="-ml-3 text-muted-foreground" @click="router.push({ name: 'admin-users' })">
       <ArrowLeft /> Zurück zu den Benutzern
     </Button>
 
@@ -225,80 +244,77 @@ const formatDateTime = (iso: string | null): string =>
     </div>
 
     <template v-else-if="user">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 class="text-2xl font-semibold tracking-tight">{{ user.username }}</h1>
-          <div class="flex flex-wrap items-center gap-2 pt-1">
-            <Badge :variant="statusVariant[user.status]">{{ statusLabel(user.status) }}</Badge>
-            <span v-if="isSelf()" class="text-xs text-muted-foreground">Das ist Ihr eigenes Konto</span>
+      <section
+        class="flex flex-wrap items-center gap-5 rounded-2xl border border-border bg-card p-6 shadow-card"
+      >
+        <span
+          class="grid size-16 shrink-0 place-items-center rounded-full bg-primary text-xl font-semibold text-primary-foreground"
+          aria-hidden="true"
+        >
+          {{ user.username.slice(0, 2).toUpperCase() }}
+        </span>
+        <div class="min-w-0 flex-1 space-y-1.5">
+          <h1 class="truncate text-2xl font-semibold tracking-tight">{{ user.username }}</h1>
+          <div class="flex flex-wrap items-center gap-2">
+            <Badge dot :variant="statusVariant[user.status]">{{ statusLabel(user.status) }}</Badge>
+            <Badge v-if="user.security.mfaEnrolled" variant="success">Zwei-Faktor aktiv</Badge>
+            <span v-if="isSelf()" class="text-sm text-muted-foreground">Ihr eigenes Konto</span>
           </div>
         </div>
 
-        <div class="flex flex-wrap gap-2">
-          <Button v-if="canUpdate && !isSelf()" variant="outline" @click="startEdit">
-            <Pencil /> Benutzername ändern
-          </Button>
-          <Button
-            v-if="canUpdate && !isSelf()"
-            variant="outline"
-            :disabled="busy"
-            @click="resetOpen = true"
-          >
+        <div v-if="!isSelf() && (canUpdate || canDelete)" class="flex flex-wrap gap-2">
+          <Button v-if="canUpdate" variant="outline" :disabled="busy" @click="resetOpen = true">
             <KeyRound /> Passwort zurücksetzen
           </Button>
-          <Button v-if="canUpdate && !isSelf()" variant="outline" :disabled="busy" @click="endSessions">
-            <LogOut /> Überall abmelden
-          </Button>
-          <Button
-            v-if="canUpdate && !isSelf()"
-            variant="outline"
-            :disabled="busy"
-            @click="toggleMfaRequired"
-          >
-            <component :is="user?.security.mfaRequired ? ShieldOff : ShieldCheck" />
-            {{ user?.security.mfaRequired ? 'MFA nicht mehr erzwingen' : 'MFA erzwingen' }}
-          </Button>
-          <Button
-            v-if="canUpdate && !isSelf()"
-            variant="outline"
-            :disabled="busy || !user?.security.mfaEnrolled"
-            @click="mfaResetOpen = true"
-          >
-            <RotateCcw /> MFA zurücksetzen
-          </Button>
-          <Button
-            v-if="canUpdate && !isSelf() && user.status !== 'suspended' && user.status !== 'anonymised'"
-            variant="outline"
-            :disabled="busy"
-            @click="setStatus('suspended')"
-          >
-            <ShieldOff /> Sperren
-          </Button>
-          <Button
-            v-if="canUpdate && !isSelf() && user.status === 'suspended'"
-            variant="outline"
-            :disabled="busy"
-            @click="setStatus('active')"
-          >
-            <ShieldCheck /> Entsperren
-          </Button>
-          <Button
-            v-if="canDelete && !isSelf() && user.status !== 'anonymised'"
-            variant="destructive"
-            @click="eraseOpen = true"
-          >
-            <Trash2 /> Löschen
-          </Button>
-        </div>
-      </div>
 
-      <div class="grid gap-4 lg:grid-cols-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <Button variant="outline" :disabled="busy">Weitere Aktionen <ChevronDown /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="w-64">
+              <template v-if="canUpdate">
+                <DropdownMenuItem @select="startEdit"><Pencil /> Benutzername ändern</DropdownMenuItem>
+                <DropdownMenuItem @select="endSessions"><LogOut /> Überall abmelden</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem @select="toggleMfaRequired">
+                  <component :is="user.security.mfaRequired ? ShieldOff : ShieldCheck" />
+                  {{ user.security.mfaRequired ? 'Zwei-Faktor nicht mehr verlangen' : 'Zwei-Faktor verlangen' }}
+                </DropdownMenuItem>
+                <DropdownMenuItem :disabled="!user.security.mfaEnrolled" @select="mfaResetOpen = true">
+                  <RotateCcw /> Zwei-Faktor zurücksetzen
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  v-if="user.status !== 'suspended' && user.status !== 'anonymised'"
+                  @select="setStatus('suspended')"
+                >
+                  <ShieldOff /> Sperren
+                </DropdownMenuItem>
+                <DropdownMenuItem v-if="user.status === 'suspended'" @select="setStatus('active')">
+                  <ShieldCheck /> Entsperren
+                </DropdownMenuItem>
+              </template>
+              <template v-if="canDelete && user.status !== 'anonymised'">
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  class="text-destructive data-highlighted:text-destructive"
+                  @select="eraseOpen = true"
+                >
+                  <Trash2 /> Löschen…
+                </DropdownMenuItem>
+              </template>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </section>
+
+      <div class="grid gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Konto</CardTitle>
           </CardHeader>
           <CardContent>
-            <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
+            <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2.5 text-sm">
               <!--
                 In full, unlike the list, which abbreviates to fit a column. This is the page
                 someone opens to quote the id into a ticket or a query, so the whole value has
@@ -313,7 +329,7 @@ const formatDateTime = (iso: string | null): string =>
                   title="Zum Kopieren klicken"
                   @click="copyId(user.id)"
                 >
-                  <code class="break-words leading-5">{{ user.id }}</code>
+                  <code class="break-words font-mono text-xs leading-5">{{ user.id }}</code>
                   <Copy class="mt-0.5 size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
                 </button>
               </dd>
@@ -321,35 +337,39 @@ const formatDateTime = (iso: string | null): string =>
               <dd>{{ formatDateTime(user.createdAt) }}</dd>
               <dt class="text-muted-foreground">Passwort geändert</dt>
               <dd>{{ formatDateTime(user.security.passwordChangedAt) }}</dd>
-              <dt class="text-muted-foreground">Fehlgeschlagene Anmeldungen</dt>
+              <dt class="text-muted-foreground">Fehlversuche</dt>
               <dd>{{ user.security.failedLoginCount }}</dd>
               <dt class="text-muted-foreground">Gesperrt bis</dt>
-              <dd>{{ formatDateTime(user.security.lockedUntil) }}</dd>
-              <dt class="text-muted-foreground">MFA eingerichtet</dt>
-              <dd>{{ user.security.mfaEnrolled ? 'Ja' : 'Nein' }}</dd>
-              <dt class="text-muted-foreground">MFA vorgeschrieben</dt>
-              <dd>{{ user.security.mfaRequired ? 'Ja' : 'Nein' }}</dd>
-              <dt class="text-muted-foreground">ACL-Version</dt>
+              <dd>{{ formatDateTime(user.security.lockedUntil, 'nicht gesperrt') }}</dd>
+              <dt class="text-muted-foreground">Zwei-Faktor</dt>
               <dd>
-                {{ user.aclVersion }}
-                <span class="text-xs text-muted-foreground">
-                  — zählt bei jeder Änderung an Berechtigungen hoch; genau das lässt sie ab der
-                  nächsten Anfrage wirken
-                </span>
+                {{ user.security.mfaEnrolled ? 'eingerichtet' : 'nicht eingerichtet' }}{{
+                  user.security.mfaRequired ? ', verpflichtend' : ''
+                }}
               </dd>
+              <dt class="flex items-center gap-1 text-muted-foreground">
+                ACL-Version
+                <InfoTip class="-my-1">
+                  Steigt bei jeder Änderung an den Rechten dieser Person. Dadurch gilt eine
+                  Änderung schon bei ihrer nächsten Anfrage.
+                </InfoTip>
+              </dt>
+              <dd class="tabular-nums">{{ user.aclVersion }}</dd>
             </dl>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle>Gruppen</CardTitle>
-            <CardDescription>
-              Wird auf der Gruppenseite verwaltet. Rollen, die eine Gruppe trägt, erbt jedes ihrer
-              Mitglieder.
-            </CardDescription>
+            <div class="flex items-center gap-1.5">
+              <CardTitle>Gruppen</CardTitle>
+              <InfoTip class="-my-1">
+                Gruppen verwalten Sie auf der Gruppenseite. Jedes Mitglied bekommt die Rollen
+                seiner Gruppen dazu.
+              </InfoTip>
+            </div>
           </CardHeader>
-          <CardContent class="flex flex-wrap gap-1">
+          <CardContent class="flex flex-wrap gap-1.5">
             <Badge v-for="group in user.access.groups" :key="group" variant="secondary">{{ group }}</Badge>
             <span v-if="user.access.groups.length === 0" class="text-sm text-muted-foreground">
               In keiner Gruppe
@@ -359,56 +379,61 @@ const formatDateTime = (iso: string | null): string =>
 
         <Card>
           <CardHeader>
-            <CardTitle>Rollen</CardTitle>
-            <CardDescription>
-              Direkt diesem Konto zugewiesen. Über eine Gruppe geerbte Rollen stehen nicht hier —
-              sie tauchen in den effektiven Berechtigungen auf.
-            </CardDescription>
+            <div class="flex items-center gap-1.5">
+              <CardTitle>Rollen</CardTitle>
+              <InfoTip class="-my-1">
+                Nur Rollen, die diesem Konto direkt zugewiesen sind. Rollen aus Gruppen sehen Sie
+                bei den effektiven Berechtigungen.
+              </InfoTip>
+            </div>
           </CardHeader>
           <CardContent class="space-y-1">
             <label
               v-for="role in roles"
               :key="role.id"
-              class="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+              class="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm"
               :class="canGrant || canRevoke ? 'cursor-pointer hover:bg-accent' : ''"
             >
               <input
                 type="checkbox"
-                class="size-4"
+                class="size-4 accent-primary"
                 :checked="user.access.roles.includes(role.name)"
                 :disabled="busy || isSelf() || !(user.access.roles.includes(role.name) ? canRevoke : canGrant)"
                 @change="toggleRole(role.name, user.access.roles.includes(role.name))"
               />
-              <code>{{ role.name }}</code>
+              <code class="font-mono text-xs">{{ role.name }}</code>
             </label>
             <p v-if="roles.length === 0" class="text-sm text-muted-foreground">
-              Es konnten keine Rollen geladen werden. Dafür wird die Berechtigung
-              <code>role.read</code> benötigt.
+              Rollen lassen sich nicht laden. Dafür brauchen Sie die Berechtigung
+              <code class="font-mono">role.read</code>.
             </p>
             <p v-else-if="isSelf()" class="pt-1 text-xs text-muted-foreground">
-              Sie können Ihre eigenen Rollen nicht ändern.
+              Ihre eigenen Rollen können Sie nicht ändern.
             </p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle>Effektive Berechtigungen</CardTitle>
-            <CardDescription>
-              Was diese Person tatsächlich darf — direkte Rollen plus alles, was sie über ihre
-              Gruppen erbt. Ermittelt von demselben Resolver, mit dem der Server autorisiert.
-            </CardDescription>
+            <div class="flex items-center gap-1.5">
+              <CardTitle>Effektive Berechtigungen</CardTitle>
+              <InfoTip class="-my-1">
+                Was diese Person tatsächlich darf: ihre eigenen Rollen plus alles aus ihren
+                Gruppen. Berechnet wird das genauso, wie der Server bei jeder Anfrage prüft.
+              </InfoTip>
+            </div>
           </CardHeader>
-          <CardContent class="flex flex-wrap gap-1">
+          <CardContent class="flex flex-wrap gap-1.5">
             <Badge
               v-for="permission in user.access.effectivePermissions"
               :key="permission"
               variant="outline"
+              class="font-mono"
             >
               {{ permission }}
             </Badge>
             <span v-if="user.access.effectivePermissions.length === 0" class="text-sm text-muted-foreground">
-              Keine klassenweiten Berechtigungen
+              Keine allgemeinen Berechtigungen
             </span>
           </CardContent>
         </Card>
@@ -420,11 +445,10 @@ const formatDateTime = (iso: string | null): string =>
         <DialogHeader>
           <DialogTitle>Benutzernamen ändern</DialogTitle>
           <DialogDescription>
-            Der Benutzername ist die Identität des Kontos. Auf dem Server wird er ohne Rücksicht
-            auf Groß- und Kleinschreibung verglichen.
+            Groß- und Kleinschreibung spielt beim Vergleich keine Rolle.
           </DialogDescription>
         </DialogHeader>
-        <form id="edit-user" class="space-y-1.5" @submit.prevent="submitEdit">
+        <form id="edit-user" class="space-y-2" @submit.prevent="submitEdit">
           <Label for="user-username">Benutzername</Label>
           <Input id="user-username" v-model="usernameDraft" type="text" autocomplete="off" />
         </form>
@@ -446,9 +470,8 @@ const formatDateTime = (iso: string | null): string =>
         <DialogHeader>
           <DialogTitle>Passwort für {{ user?.username }} zurücksetzen</DialogTitle>
           <DialogDescription>
-            Dabei wird ein neues, einmaliges Übergangspasswort erzeugt. Das bisherige Passwort
-            funktioniert sofort nicht mehr. Das Übergangspasswort wird danach genau einmal
-            angezeigt — die Person sollte also bereitstehen, um es entgegenzunehmen.
+            Das alte Passwort gilt sofort nicht mehr. Sie bekommen ein Übergangspasswort, das Sie
+            nur einmal sehen. Am besten ist die Person gerade erreichbar.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -473,15 +496,16 @@ const formatDateTime = (iso: string | null): string =>
         <DialogHeader>
           <DialogTitle>Übergangspasswort für {{ resetResult?.username }}</DialogTitle>
           <DialogDescription>
-            Wird nur dieses eine Mal angezeigt — geben Sie es jetzt weiter. Es lässt sich später
-            nicht erneut abrufen.
+            Geben Sie es jetzt weiter. Später lässt es sich nicht mehr abrufen.
           </DialogDescription>
         </DialogHeader>
         <div class="space-y-3">
-          <div class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-            Dieses Passwort wird nicht erneut angezeigt. Kopieren Sie es jetzt.
-          </div>
-          <code class="block break-all rounded-md border bg-muted px-3 py-2 text-sm">
+          <p class="rounded-lg bg-warning/10 px-3.5 py-2.5 text-sm font-medium text-warning">
+            Sie sehen dieses Passwort nur jetzt.
+          </p>
+          <code
+            class="block break-all rounded-lg border border-dashed border-border bg-background px-3.5 py-3 font-mono text-[0.9375rem] tracking-wide"
+          >
             {{ resetResult?.temporaryPassword }}
           </code>
           <Button class="w-full" @click="copyTemporaryPassword">
@@ -497,7 +521,7 @@ const formatDateTime = (iso: string | null): string =>
     <ConfirmDialog
       v-model:open="eraseOpen"
       :title="`${user?.username} löschen?`"
-      description="Das Konto wird anonymisiert und jede seiner Sitzungen beendet. Das lässt sich nicht rückgängig machen — das Audit-Protokoll bleibt erhalten, die persönlichen Daten sind aber fort."
+      description="Das Konto wird anonymisiert und alle seine Sitzungen enden. Das Audit-Protokoll bleibt, die persönlichen Daten sind danach weg. Das lässt sich nicht rückgängig machen."
       confirm-label="Konto löschen"
       confirm-phrase="LÖSCHEN"
       :busy="busy"
@@ -511,9 +535,9 @@ const formatDateTime = (iso: string | null): string =>
     -->
     <ConfirmDialog
       v-model:open="mfaResetOpen"
-      :title="`MFA für ${user?.username} zurücksetzen?`"
-      description="Dabei wird der zweite Faktor entfernt und eine eventuell vorgeschriebene MFA-Pflicht aufgehoben. Alle Sitzungen dieser Person werden beendet."
-      confirm-label="MFA zurücksetzen"
+      :title="`Zwei-Faktor für ${user?.username} zurücksetzen?`"
+      description="Der zweite Faktor wird entfernt und eine Pflicht dazu aufgehoben. Alle Sitzungen dieser Person enden."
+      confirm-label="Zurücksetzen"
       :busy="busy"
       @confirm="confirmResetMfa"
     />

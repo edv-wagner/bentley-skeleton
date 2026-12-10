@@ -11,6 +11,8 @@ import { Button } from '@/components/ui/button'
  */
 defineProps<{
   title: string
+  /** One short line under the title. */
+  subtitle?: string
   submitLabel: string
   busy?: boolean
   error?: ApiError | Error | null
@@ -36,12 +38,16 @@ function requestIdFor(error: ApiError | Error | null | undefined): string | unde
 </script>
 
 <template>
-  <form class="space-y-5" novalidate @submit.prevent="$emit('submit')">
-    <component :is="titleTag ?? 'h1'" :class="titleClass ?? 'text-2xl font-semibold tracking-tight'">{{ title }}</component>
+  <form class="space-y-6" novalidate @submit.prevent="$emit('submit')">
+    <div class="space-y-1.5">
+      <slot name="icon" />
+      <component :is="titleTag ?? 'h1'" :class="titleClass ?? 'text-3xl font-semibold tracking-tight'">{{ title }}</component>
+      <p v-if="subtitle" class="text-sm text-muted-foreground">{{ subtitle }}</p>
+    </div>
 
     <p
       v-if="success"
-      class="rounded-md border border-success/40 bg-success/10 px-3 py-2 text-sm text-success"
+      class="rounded-lg bg-success/10 px-3.5 py-2.5 text-sm font-medium text-success"
       role="status"
     >
       {{ success }}
@@ -49,7 +55,7 @@ function requestIdFor(error: ApiError | Error | null | undefined): string | unde
 
     <div
       v-if="messageFor(error)"
-      class="space-y-1 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+      class="space-y-1 rounded-lg bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive"
       role="alert"
     >
       <p>{{ messageFor(error) }}</p>
@@ -64,7 +70,7 @@ function requestIdFor(error: ApiError | Error | null | undefined): string | unde
 
     <!-- A form with more than one way to finish brings its own row of buttons. -->
     <slot name="actions">
-      <Button type="submit" class="w-full" :disabled="busy">
+      <Button type="submit" size="lg" class="w-full" :disabled="busy">
         {{ busy ? 'Bitte warten…' : submitLabel }}
       </Button>
 

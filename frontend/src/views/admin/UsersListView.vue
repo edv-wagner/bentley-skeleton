@@ -12,6 +12,7 @@ import {
   type CreatedUser,
   type UserStatus,
 } from '@/api/admin/users'
+import PageHeader from '@/components/app/PageHeader.vue'
 import ConfirmDialog from '@/components/data/ConfirmDialog.vue'
 import DataTable, { type Column } from '@/components/data/DataTable.vue'
 import DataTablePagination from '@/components/data/DataTablePagination.vue'
@@ -38,6 +39,7 @@ import { useAsyncAction } from '@/composables/useAsyncAction'
 import { useCopyToClipboard } from '@/composables/useCopyToClipboard'
 import { usePermission } from '@/composables/usePermission'
 import { usePaginatedResource } from '@/composables/usePaginatedResource'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -118,11 +120,11 @@ async function confirmErase(): Promise<void> {
 }
 
 const columns = computed<Column[]>(() => [
-  { key: 'id', label: 'ID', class: 'w-36' },
-  { key: 'username', label: 'Benutzername' },
+  { key: 'username', label: 'Benutzer', class: 'pl-5' },
   { key: 'status', label: 'Status' },
+  { key: 'id', label: 'ID', class: 'w-40' },
   { key: 'createdAt', label: 'Erstellt', class: 'text-muted-foreground' },
-  { key: 'actions', label: '', class: 'w-12 text-right' },
+  { key: 'actions', label: '', class: 'w-14 pr-4 text-right' },
 ])
 
 const statusVariant: Record<UserStatus, 'success' | 'warning' | 'destructive' | 'secondary'> = {
@@ -135,6 +137,12 @@ const statusLabel = (value: UserStatus): string =>
   USER_STATUSES.find((s) => s.value === value)?.label ?? value
 
 const formatDate = (iso: string): string => new Date(iso).toLocaleDateString('de-DE')
+
+/** The segmented status filter. `undefined` is "all", which the API reads as no filter. */
+const statusSegments: { value: UserStatus | undefined; label: string }[] = [
+  { value: undefined, label: 'Alle' },
+  ...USER_STATUSES,
+]
 
 /**
  * The TAIL of the UUID, not the head.
@@ -151,7 +159,7 @@ const formatDate = (iso: string): string => new Date(iso).toLocaleDateString('de
 const shortId = (id: string): string => `…${id.slice(-12)}`
 
 const copyId = (id: string): Promise<boolean> =>
-  copy(id, 'ID kopiert.', 'Der vollständige Wert steht im Tooltip und auf der Detailseite.')
+  copy(id, 'ID kopiert.', 'Die vollständige ID steht auch auf der Detailseite.')
 
 const isSelf = (user: AdminUser): boolean => user.id === auth.user?.id
 
@@ -167,39 +175,51 @@ const actionable = (user: AdminUser): boolean =>
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 class="text-2xl font-semibold tracking-tight">Benutzer</h1>
-        <p class="text-sm text-muted-foreground">
-          Jedes Konto, das Sie lesen dürfen. Die Liste filtert nach denselben Regeln wie ein
-          direkter Aufruf — was hier fehlt, würde dort ebenfalls abgelehnt.
-        </p>
-      </div>
-      <Button v-if="canCreate" @click="createOpen = true"><Plus /> Neuer Benutzer</Button>
-    </div>
+  <div class="space-y-6">
+    <PageHeader title="Benutzer">
+      <template #info>
+        Sie sehen jedes Konto, das Sie lesen dürfen. Die Liste prüft dieselben Regeln wie ein
+        direkter Aufruf. Was hier fehlt, würde Ihnen also auch dort verweigert.
+      </template>
+      <template #actions>
+        <Button v-if="canCreate" @click="createOpen = true"><Plus /> Neuer Benutzer</Button>
+      </template>
+    </PageHeader>
 
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-3">
       <div class="relative min-w-56 flex-1 sm:max-w-sm">
-        <Search class="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Search class="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           v-model="filters.q"
-          class="pl-8"
+          class="pl-9"
           placeholder="Nach Benutzername oder ID suchen"
           aria-label="Benutzer nach Benutzername oder ID durchsuchen"
         />
       </div>
 
-      <select
-        v-model="filters.status"
+      <div
+        role="group"
         aria-label="Nach Status filtern"
-        class="h-9 rounded-md border border-input bg-background px-3 text-sm"
+        class="inline-flex gap-0.5 rounded-xl border border-border bg-muted p-1"
       >
-        <option :value="undefined">Alle Status</option>
-        <option v-for="status in USER_STATUSES" :key="status.value" :value="status.value">
-          {{ status.label }}
-        </option>
-      </select>
+        <button
+          v-for="segment in statusSegments"
+          :key="segment.label"
+          type="button"
+          :aria-pressed="filters.status === segment.value"
+          :class="
+            cn(
+              'h-8 cursor-pointer rounded-lg px-3 text-sm font-medium transition-colors',
+              filters.status === segment.value
+                ? 'bg-card text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground',
+            )
+          "
+          @click="filters.status = segment.value"
+        >
+          {{ segment.label }}
+        </button>
+      </div>
     </div>
 
     <DataTable
@@ -208,14 +228,14 @@ const actionable = (user: AdminUser): boolean =>
       :loading="loading"
       :error="error"
       empty-title="Keine Benutzer passen zu diesem Filter"
-      empty-description="Gesucht wird in Benutzername und ID — auch ein Teil der ID genügt. Versuchen Sie einen anderen Suchbegriff oder setzen Sie den Statusfilter zurück."
+      empty-description="Gesucht wird in Benutzername und ID, auch ein Teil der ID reicht. Versuchen Sie einen anderen Begriff oder einen anderen Status."
       @retry="load()"
     >
       <template #cell:id="{ row }">
         <button
           type="button"
-          class="cursor-pointer font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
-          :title="`${row.id} — zum Kopieren klicken`"
+          class="cursor-pointer whitespace-nowrap rounded-md border border-border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
+          :title="`${row.id} (zum Kopieren klicken)`"
           :aria-label="`ID von ${row.username} kopieren`"
           @click="copyId(row.id)"
         >
@@ -224,16 +244,24 @@ const actionable = (user: AdminUser): boolean =>
       </template>
 
       <template #cell:username="{ row }">
-        <RouterLink
-          :to="{ name: 'admin-user', params: { id: row.id } }"
-          class="font-medium hover:underline"
-        >
-          {{ row.username }}
-        </RouterLink>
-        <span v-if="isSelf(row)" class="ml-2 text-xs text-muted-foreground">(Sie)</span>
+        <div class="flex items-center gap-3">
+          <span
+            class="grid size-9 shrink-0 place-items-center rounded-full bg-primary/12 text-xs font-semibold text-primary"
+            aria-hidden="true"
+          >
+            {{ row.username.slice(0, 2).toUpperCase() }}
+          </span>
+          <RouterLink
+            :to="{ name: 'admin-user', params: { id: row.id } }"
+            class="font-medium hover:underline"
+          >
+            {{ row.username }}
+          </RouterLink>
+          <span v-if="isSelf(row)" class="text-xs text-muted-foreground">(Sie)</span>
+        </div>
       </template>
       <template #cell:status="{ row }">
-        <Badge :variant="statusVariant[row.status]">{{ statusLabel(row.status) }}</Badge>
+        <Badge dot :variant="statusVariant[row.status]">{{ statusLabel(row.status) }}</Badge>
       </template>
       <template #cell:createdAt="{ row }">{{ formatDate(row.createdAt) }}</template>
 
@@ -289,13 +317,12 @@ const actionable = (user: AdminUser): boolean =>
         <DialogHeader>
           <DialogTitle>Neuer Benutzer</DialogTitle>
           <DialogDescription>
-            Das Konto wird sofort mit einem einmaligen Übergangspasswort angelegt. Es wird genau
-            einmal angezeigt, direkt nach dem Anlegen — danach sieht es hier niemand mehr wieder.
-            Geben Sie es der Person also jetzt weiter.
+            Das Konto bekommt ein Übergangspasswort. Sie sehen es nur einmal, direkt nach dem
+            Anlegen.
           </DialogDescription>
         </DialogHeader>
 
-        <form id="create-user" class="space-y-1.5" @submit.prevent="submitCreate">
+        <form id="create-user" class="space-y-2" @submit.prevent="submitCreate">
           <Label for="new-user-username">Benutzername</Label>
           <Input
             id="new-user-username"
@@ -325,15 +352,16 @@ const actionable = (user: AdminUser): boolean =>
         <DialogHeader>
           <DialogTitle>Übergangspasswort für {{ createdUser?.username }}</DialogTitle>
           <DialogDescription>
-            Wird nur dieses eine Mal angezeigt — geben Sie es jetzt weiter. Es lässt sich später
-            nicht erneut abrufen.
+            Geben Sie es jetzt weiter. Später lässt es sich nicht mehr abrufen.
           </DialogDescription>
         </DialogHeader>
         <div class="space-y-3">
-          <div class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-            Dieses Passwort wird nicht erneut angezeigt. Kopieren Sie es jetzt.
-          </div>
-          <code class="block break-all rounded-md border bg-muted px-3 py-2 text-sm">
+          <p class="rounded-lg bg-warning/10 px-3.5 py-2.5 text-sm font-medium text-warning">
+            Sie sehen dieses Passwort nur jetzt.
+          </p>
+          <code
+            class="block break-all rounded-lg border border-dashed border-border bg-background px-3.5 py-3 font-mono text-[0.9375rem] tracking-wide"
+          >
             {{ createdUser?.temporaryPassword }}
           </code>
           <Button class="w-full" @click="copyTemporaryPassword">
@@ -349,7 +377,7 @@ const actionable = (user: AdminUser): boolean =>
     <ConfirmDialog
       :open="eraseTarget !== null"
       :title="`${eraseTarget?.username} löschen?`"
-      description="Das Konto wird anonymisiert und jede seiner Sitzungen beendet. Das lässt sich nicht rückgängig machen — das Audit-Protokoll bleibt erhalten, die persönlichen Daten sind aber fort."
+      description="Das Konto wird anonymisiert und alle seine Sitzungen enden. Das Audit-Protokoll bleibt, die persönlichen Daten sind danach weg. Das lässt sich nicht rückgängig machen."
       confirm-label="Konto löschen"
       confirm-phrase="LÖSCHEN"
       :busy="busy"

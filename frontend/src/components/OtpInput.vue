@@ -89,7 +89,7 @@ function onPaste(event: ClipboardEvent): void {
 
 <template>
   <div
-    class="flex justify-between gap-2"
+    class="grid grid-cols-6 gap-2"
     @paste="onPaste"
   >
     <input
@@ -102,7 +102,7 @@ function onPaste(event: ClipboardEvent): void {
       :autocomplete="index === 0 ? 'one-time-code' : 'off'"
       :aria-label="`Code-Ziffer ${index + 1}`"
       maxlength="1"
-      class="h-12 w-12 rounded-md border border-input bg-background text-center text-lg font-medium focus:outline-none focus:ring-2 focus:ring-ring"
+      class="h-14 w-full min-w-0 rounded-xl border border-input bg-card text-center font-mono text-xl font-medium shadow-xs focus:border-transparent focus:outline-2 focus:outline-ring"
       @input="onInput($event, index)"
       @keydown="onKeydown($event, index)"
     />

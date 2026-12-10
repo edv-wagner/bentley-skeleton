@@ -10,9 +10,11 @@ const ui = useUiStore()
 <template>
   <div class="min-h-dvh bg-background">
     <AppSidebar />
-    <div :class="cn('flex min-h-dvh flex-col transition-[padding]', ui.sidebarCollapsed ? 'md:pl-16' : 'md:pl-60')">
+    <div
+      :class="cn('flex min-h-dvh flex-col transition-[padding]', ui.sidebarCollapsed ? 'md:pl-[4.5rem]' : 'md:pl-64')"
+    >
       <AppTopbar />
-      <main class="flex-1 p-4 md:p-6">
+      <main class="w-full max-w-7xl flex-1 px-4 py-6 md:px-8 md:py-8">
         <RouterView />
       </main>
     </div>

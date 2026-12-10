@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { LogOut, User as UserIcon, MonitorSmartphone } from 'lucide-vue-next'
+import { ChevronsUpDown, LogOut, MonitorSmartphone, User as UserIcon } from 'lucide-vue-next'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { Avatar } from '@/components/ui/avatar'
-import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,7 +12,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/composables/useToast'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
+
+/** The account card at the foot of the sidebar. `compact` is the collapsed sidebar: avatar only. */
+const props = defineProps<{ compact?: boolean }>()
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -22,6 +24,19 @@ const toast = useToast()
 
 const username = computed(() => auth.user?.username ?? '')
 const initials = computed(() => username.value.slice(0, 2).toUpperCase())
+
+/** `ROLE_SUPPORT_LEAD` reads as "Support Lead": the role is shown, not parsed. */
+const roleLabel = computed(() => {
+  const role = auth.user?.roles[0]
+  if (!role) return 'Ohne Rolle'
+
+  return role
+    .replace(/^ROLE_/, '')
+    .toLowerCase()
+    .split('_')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
+})
 
 async function signOut(): Promise<void> {
   try {
@@ -37,16 +52,31 @@ async function signOut(): Promise<void> {
 
 <template>
   <DropdownMenu>
-    <DropdownMenuTrigger as-child>
-      <Button variant="ghost" class="gap-2 px-2" aria-label="Kontomenü">
-        <Avatar>{{ initials }}</Avatar>
-        <span class="hidden max-w-40 truncate text-sm sm:block">{{ username }}</span>
-      </Button>
+    <DropdownMenuTrigger
+      aria-label="Kontomenü"
+      :class="
+        cn(
+          'flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-sidebar-border bg-white/[0.03] p-2 text-left transition-colors hover:bg-sidebar-accent',
+          props.compact && 'justify-center border-transparent bg-transparent p-1.5',
+        )
+      "
+    >
+      <span
+        class="grid size-9 shrink-0 place-items-center rounded-full bg-sidebar-brand/30 text-xs font-semibold text-sidebar-accent-foreground"
+        aria-hidden="true"
+      >
+        {{ initials }}
+      </span>
+      <span v-if="!props.compact" class="flex min-w-0 flex-1 flex-col">
+        <span class="truncate text-sm font-medium text-sidebar-accent-foreground">{{ username }}</span>
+        <span class="truncate text-xs text-sidebar-muted">{{ roleLabel }}</span>
+      </span>
+      <ChevronsUpDown v-if="!props.compact" class="size-4 shrink-0 text-sidebar-muted" />
     </DropdownMenuTrigger>
 
-    <DropdownMenuContent class="w-56">
+    <DropdownMenuContent side="top" align="start" class="w-60">
       <DropdownMenuLabel class="truncate font-normal text-muted-foreground">
-        {{ username }}
+        Angemeldet als <span class="font-medium text-foreground">{{ username }}</span>
       </DropdownMenuLabel>
       <DropdownMenuSeparator />
       <DropdownMenuItem as-child>

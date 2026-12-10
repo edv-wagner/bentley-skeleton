@@ -25,11 +25,13 @@ const requestId = computed(() =>
 </script>
 
 <template>
-  <div class="flex flex-col items-center gap-2 px-6 py-12 text-center" role="alert">
-    <TriangleAlert class="size-8 text-destructive" />
-    <p class="font-medium">{{ message }}</p>
+  <div class="flex flex-col items-center gap-2 px-6 py-14 text-center" role="alert">
+    <span class="mb-1 grid size-11 place-items-center rounded-xl bg-destructive/12 text-destructive">
+      <TriangleAlert class="size-5" />
+    </span>
+    <p class="font-semibold">{{ message }}</p>
     <p v-if="requestId" class="text-xs text-muted-foreground">
-      Referenz: <code>{{ requestId }}</code>
+      Referenz: <code class="font-mono">{{ requestId }}</code>
     </p>
     <Button variant="outline" size="sm" class="mt-2" @click="$emit('retry')">Erneut versuchen</Button>
   </div>

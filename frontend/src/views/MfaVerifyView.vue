@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { LockKeyhole } from 'lucide-vue-next'
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -54,12 +55,23 @@ async function submit(): Promise<void> {
 
 <template>
   <AppForm
-    title="Zwei-Faktor-Authentifizierung"
+    title="Zweiter Faktor"
+    :subtitle="
+      mode === 'totp'
+        ? 'Geben Sie den Code aus Ihrer Authenticator-App ein.'
+        : 'Geben Sie einen Ihrer Wiederherstellungscodes ein.'
+    "
     :submit-label="mode === 'totp' ? 'Code bestätigen' : 'Wiederherstellungscode verwenden'"
     :busy="busy"
     :error="error"
     @submit="submit"
   >
+    <template #icon>
+      <span class="mb-3 grid size-12 place-items-center rounded-2xl bg-primary/12 text-primary">
+        <LockKeyhole class="size-6" />
+      </span>
+    </template>
+
     <div v-if="mode === 'totp'" class="space-y-1.5">
       <label for="otp" class="text-sm font-medium">Authenticator-Code</label>
       <OtpInput id="otp" v-model="totpCode" />
@@ -71,13 +83,13 @@ async function submit(): Promise<void> {
       v-model="recoveryCode"
       label="Wiederherstellungscode"
       autocomplete="off"
-      hint="Einer der einmaligen Codes, die bei der Einrichtung angezeigt wurden."
+      hint="Diese Codes haben Sie beim Einrichten der Zwei-Faktor-Anmeldung bekommen. Jeder funktioniert nur einmal."
     />
 
     <template #footer>
       <button
         type="button"
-        class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+        class="w-full cursor-pointer text-center text-sm font-medium text-primary underline-offset-4 hover:underline"
         @click="mode = mode === 'totp' ? 'recovery' : 'totp'; error = null"
       >
         {{

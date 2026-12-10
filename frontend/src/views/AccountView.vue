@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { Download, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { changePassword, confirmMfa, disableMfa, enrolMfa, eraseMyAccount, exportMyData, type MfaEnrollment } from '@/api/auth'
 import { ApiError } from '@/api/problem'
+import FormField from '@/components/FormField.vue'
+import InfoTip from '@/components/InfoTip.vue'
 import ConfirmDialog from '@/components/data/ConfirmDialog.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,7 +18,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import OtpInput from '@/components/OtpInput.vue'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import { useCopyToClipboard } from '@/composables/useCopyToClipboard'
 
@@ -50,14 +56,14 @@ async function submitChangePassword(): Promise<void> {
   passwordNotice.value = null
 
   if (newPassword.value !== confirmNewPassword.value) {
-    passwordError.value = 'Die neuen Passwörter stimmen nicht überein.'
+    passwordError.value = 'Die beiden neuen Passwörter sind nicht gleich.'
     return
   }
 
   busy.value = 'password'
   try {
     await changePassword(currentPassword.value, newPassword.value)
-    passwordNotice.value = 'Ihr Passwort wurde geändert. Diese Sitzung bleibt angemeldet.'
+    passwordNotice.value = 'Ihr Passwort ist geändert. Sie bleiben angemeldet.'
     currentPassword.value = ''
     newPassword.value = ''
     confirmNewPassword.value = ''
@@ -87,7 +93,7 @@ async function download(): Promise<void> {
     link.click()
     URL.revokeObjectURL(url)
 
-    notice.value = 'Ihre Daten wurden heruntergeladen.'
+    notice.value = 'Ihre Daten sind heruntergeladen.'
   } catch (caught) {
     error.value = caught instanceof ApiError ? caught.message : 'Der Export ist fehlgeschlagen.'
   } finally {
@@ -123,6 +129,17 @@ async function erase(): Promise<void> {
 }
 
 // --- Zwei-Faktor-Authentifizierung (ADR-0026) -----------------------------------------------
+
+const roleLabels = computed(() =>
+  (auth.user?.roles ?? []).map((role) =>
+    role
+      .replace(/^ROLE_/, '')
+      .toLowerCase()
+      .split('_')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' '),
+  ),
+)
 
 const mfaEnrolled = computed(() => auth.user?.mfaEnrolled ?? false)
 const mfaRequired = computed(() => auth.user?.mfaRequired ?? false)
@@ -180,8 +197,8 @@ async function submitConfirm(): Promise<void> {
 }
 
 function closeEnrol(): void {
-  // A provisional secret left behind by an abandoned enrollment is harmless — it never becomes
-  // live without a confirm — so the dialog can close at any step.
+  // A provisional secret left behind by an abandoned enrollment is harmless (it never becomes
+  // live without a confirm), so the dialog can close at any step.
   enrolOpen.value = false
   enrolment.value = null
   recoveryCodes.value = null
@@ -191,7 +208,7 @@ function closeEnrol(): void {
 
 async function copySecret(): Promise<void> {
   if (enrolment.value) {
-    await copy(enrolment.value.secret, 'Secret kopiert.', 'Das Secret steht im Dialog und lässt sich markieren.')
+    await copy(enrolment.value.secret, 'Schlüssel kopiert.', 'Sie können ihn im Dialog auch markieren.')
   }
 }
 
@@ -200,7 +217,7 @@ async function copyRecoveryCodes(): Promise<void> {
     await copy(
       recoveryCodes.value.join('\n'),
       'Wiederherstellungscodes kopiert.',
-      'Die Codes stehen im Dialog und lassen sich markieren.',
+      'Sie können die Codes im Dialog auch markieren.',
     )
   }
 }
@@ -222,121 +239,171 @@ async function confirmDisable(): Promise<void> {
 </script>
 
 <template>
-  <section class="space-y-4">
-    <h1>Ihr Konto</h1>
-
-    <p v-if="notice" class="rounded-md border border-success/40 bg-success/10 px-3 py-2 text-sm text-success" role="status">{{ notice }}</p>
-    <p v-if="error" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{{ error }}</p>
-
-    <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
-      <dt>Benutzername</dt>
-      <dd>{{ auth.user?.username }}</dd>
-      <dt>Rollen</dt>
-      <dd>{{ auth.user?.roles.join(', ') || 'Keine' }}</dd>
-    </dl>
-
-    <h2>Zwei-Faktor-Authentifizierung</h2>
-    <div class="flex flex-wrap items-center gap-3">
-      <Badge :variant="mfaEnrolled ? 'success' : 'secondary'">
-        {{ mfaEnrolled ? 'Aktiviert' : 'Nicht aktiviert' }}
-      </Badge>
-      <Badge v-if="mfaRequired" variant="warning">Von Administration vorgeschrieben</Badge>
-      <Button v-if="!mfaEnrolled" variant="outline" size="sm" :disabled="busy !== null" @click="startEnrol">
-        Einrichten
-      </Button>
-      <Button v-else variant="outline" size="sm" :disabled="busy !== null" @click="disableOpen = true">
-        Deaktivieren
-      </Button>
-      <p v-if="mfaRequired && !mfaEnrolled" class="text-sm text-muted-foreground">
-        Eine Administration hat MFA vorgeschrieben. Richten Sie es ein, um sich weiterhin anmelden zu können.
-      </p>
-    </div>
-
-    <h2>Passwort ändern</h2>
-    <form class="max-w-sm space-y-3" novalidate @submit.prevent="submitChangePassword">
-      <p v-if="passwordNotice" class="rounded-md border border-success/40 bg-success/10 px-3 py-2 text-sm text-success" role="status">
-        {{ passwordNotice }}
-      </p>
-      <p v-if="passwordError" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
-        {{ passwordError }}
-      </p>
-      <div class="space-y-1.5">
-        <label for="current-password" class="text-sm font-medium">Aktuelles Passwort</label>
-        <input
-          id="current-password"
-          v-model="currentPassword"
-          type="password"
-          autocomplete="current-password"
-          class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-        />
+  <div class="max-w-5xl space-y-8">
+    <section class="flex flex-wrap items-center gap-5 rounded-2xl border border-border bg-card p-6 shadow-card">
+      <span
+        class="grid size-16 shrink-0 place-items-center rounded-full bg-primary text-xl font-semibold text-primary-foreground"
+        aria-hidden="true"
+      >
+        {{ auth.user?.username.slice(0, 2).toUpperCase() }}
+      </span>
+      <div class="min-w-0 flex-1">
+        <h1 class="truncate text-2xl">{{ auth.user?.username }}</h1>
+        <p class="text-sm text-muted-foreground">Ihr Konto</p>
       </div>
-      <div class="space-y-1.5">
-        <label for="new-password" class="text-sm font-medium">Neues Passwort</label>
-        <input
-          id="new-password"
-          v-model="newPassword"
-          type="password"
-          autocomplete="new-password"
-          class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-        />
+      <div class="flex flex-wrap gap-1.5">
+        <Badge v-for="role in roleLabels" :key="role">{{ role }}</Badge>
+        <Badge v-if="roleLabels.length === 0" variant="secondary">Keine Rolle</Badge>
       </div>
-      <div class="space-y-1.5">
-        <label for="confirm-new-password" class="text-sm font-medium">Neues Passwort bestätigen</label>
-        <input
-          id="confirm-new-password"
-          v-model="confirmNewPassword"
-          type="password"
-          autocomplete="new-password"
-          class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-          :aria-invalid="newPasswordMismatch ? 'true' : undefined"
-        />
-        <p v-if="newPasswordMismatch" class="text-xs text-destructive" role="alert">
-          Die neuen Passwörter stimmen nicht überein.
+    </section>
+
+    <p v-if="notice" class="rounded-lg bg-success/10 px-4 py-3 text-sm font-medium text-success" role="status">{{ notice }}</p>
+    <p v-if="error" class="rounded-lg bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive" role="alert">{{ error }}</p>
+
+    <section class="grid gap-4 md:grid-cols-[15rem_1fr] md:gap-8">
+      <div>
+        <h2 class="text-base font-semibold">Zwei-Faktor-Anmeldung</h2>
+        <p class="mt-1 text-sm text-muted-foreground">Ein Code aus Ihrer Authenticator-App schützt die Anmeldung zusätzlich.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-4 rounded-2xl border border-border bg-card p-5 shadow-card">
+        <span
+          :class="
+            cn(
+              'grid size-11 shrink-0 place-items-center rounded-xl',
+              mfaEnrolled ? 'bg-success/12 text-success' : 'bg-warning/12 text-warning',
+            )
+          "
+        >
+          <ShieldCheck class="size-5" />
+        </span>
+        <div class="min-w-48 flex-1">
+          <p class="font-semibold">{{ mfaEnrolled ? 'Aktiviert' : 'Nicht aktiviert' }}</p>
+          <p class="text-sm text-muted-foreground">
+            {{ mfaEnrolled ? 'Bei jeder Anmeldung fragen wir nach einem Code.' : 'Ihr Konto ist nur durch das Passwort geschützt.' }}
+          </p>
+        </div>
+        <Badge v-if="mfaRequired" variant="warning">Pflicht</Badge>
+        <Button v-if="!mfaEnrolled" :disabled="busy !== null" @click="startEnrol">Einrichten</Button>
+        <Button v-else variant="outline" :disabled="busy !== null" @click="disableOpen = true">Deaktivieren</Button>
+        <p v-if="mfaRequired && !mfaEnrolled" class="w-full rounded-lg bg-warning/10 px-3.5 py-2.5 text-sm font-medium text-warning">
+          Ihre Administration verlangt die Zwei-Faktor-Anmeldung. Richten Sie sie ein, damit Sie sich weiter anmelden können.
         </p>
       </div>
-      <button
-        type="submit"
-        class="inline-flex h-9 cursor-pointer items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
-        :disabled="busy !== null || !canChangePassword"
+    </section>
+
+    <section class="grid gap-4 md:grid-cols-[15rem_1fr] md:gap-8">
+      <div>
+        <h2 class="text-base font-semibold">Passwort ändern</h2>
+        <p class="mt-1 text-sm text-muted-foreground">Ihre anderen Sitzungen bleiben angemeldet.</p>
+      </div>
+      <form
+        class="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-card"
+        novalidate
+        @submit.prevent="submitChangePassword"
       >
-        {{ busy === 'password' ? 'Bitte warten…' : 'Passwort ändern' }}
-      </button>
-    </form>
+        <p v-if="passwordNotice" class="rounded-lg bg-success/10 px-3.5 py-2.5 text-sm font-medium text-success" role="status">
+          {{ passwordNotice }}
+        </p>
+        <p v-if="passwordError" class="rounded-lg bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive" role="alert">
+          {{ passwordError }}
+        </p>
+        <FormField
+          id="current-password"
+          v-model="currentPassword"
+          label="Aktuelles Passwort"
+          type="password"
+          autocomplete="current-password"
+        />
+        <div class="grid gap-4 sm:grid-cols-2">
+          <FormField
+            id="new-password"
+            v-model="newPassword"
+            label="Neues Passwort"
+            type="password"
+            autocomplete="new-password"
+          />
+          <FormField
+            id="confirm-new-password"
+            v-model="confirmNewPassword"
+            label="Neues Passwort wiederholen"
+            type="password"
+            autocomplete="new-password"
+            :error="newPasswordMismatch ? 'Die beiden neuen Passwörter sind nicht gleich.' : undefined"
+          />
+        </div>
+        <div class="flex justify-end">
+          <Button type="submit" :disabled="busy !== null || !canChangePassword">
+            {{ busy === 'password' ? 'Bitte warten…' : 'Passwort ändern' }}
+          </Button>
+        </div>
+      </form>
+    </section>
 
-    <h2>Sitzungen</h2>
-    <p>
-      <RouterLink :to="{ name: 'sessions' }">Sehen, wo Sie angemeldet sind</RouterLink>
-    </p>
-    <button type="button" :disabled="busy !== null" @click="signOutEverywhere">
-      Überall abmelden
-    </button>
+    <section class="grid gap-4 md:grid-cols-[15rem_1fr] md:gap-8">
+      <div>
+        <h2 class="text-base font-semibold">Sitzungen</h2>
+        <p class="mt-1 text-sm text-muted-foreground">Wo Sie gerade angemeldet sind.</p>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5 shadow-card">
+        <Button as-child variant="outline">
+          <RouterLink :to="{ name: 'sessions' }"><MonitorSmartphone /> Aktive Sitzungen ansehen</RouterLink>
+        </Button>
+        <div class="flex items-center gap-1.5">
+          <Button variant="outline" :disabled="busy !== null" @click="signOutEverywhere">
+            <LogOut /> Überall abmelden
+          </Button>
+          <InfoTip>Beendet alle Ihre Sitzungen, auch diese hier. Danach melden Sie sich neu an.</InfoTip>
+        </div>
+      </div>
+    </section>
 
-    <h2>Ihre Daten</h2>
-    <button type="button" :disabled="busy !== null" @click="download">
-      {{ busy === 'export' ? 'Wird vorbereitet…' : 'Kopie meiner Daten herunterladen' }}
-    </button>
+    <section class="grid gap-4 md:grid-cols-[15rem_1fr] md:gap-8">
+      <div>
+        <h2 class="text-base font-semibold">Ihre Daten</h2>
+        <p class="mt-1 text-sm text-muted-foreground">Eine Kopie zum Mitnehmen.</p>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5 shadow-card">
+        <div class="flex items-center gap-1.5 text-sm text-muted-foreground">
+          Alle Daten zu Ihrem Konto als JSON-Datei.
+          <InfoTip>Das ist Ihr Recht auf Datenübertragbarkeit nach Art. 20 DSGVO.</InfoTip>
+        </div>
+        <Button variant="outline" :disabled="busy !== null" @click="download">
+          <Download /> {{ busy === 'export' ? 'Wird vorbereitet…' : 'Daten herunterladen' }}
+        </Button>
+      </div>
+    </section>
 
-    <h2>Konto löschen</h2>
-    <p class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
-      Ihr Konto wird anonymisiert und jede Sitzung beendet. Sicherheitsrelevante Aufzeichnungen
-      bleiben wie vorgeschrieben erhalten, lassen sich Ihnen aber nicht mehr zuordnen. Das lässt
-      sich nicht rückgängig machen.
-    </p>
-    <!--
-      A typed confirmation rather than a confirm() dialog. Modal dialogs get dismissed by
-      reflex; typing the word is a deliberate act, and it cannot be triggered by a stray
-      Enter key on a focused button.
-    -->
-    <label for="confirm-erase">Tippen Sie <code>LÖSCHEN</code> zur Bestätigung</label>
-    <input id="confirm-erase" v-model="confirmErase" autocomplete="off" />
-    <button
-      type="button"
-      class="inline-flex h-9 cursor-pointer items-center justify-center rounded-md bg-destructive px-4 text-sm font-medium text-destructive-foreground hover:bg-destructive/90 disabled:pointer-events-none disabled:opacity-50"
-      :disabled="confirmErase !== 'LÖSCHEN' || busy !== null"
-      @click="erase"
-    >
-      Mein Konto löschen
-    </button>
+    <section class="grid gap-4 md:grid-cols-[15rem_1fr] md:gap-8">
+      <div>
+        <h2 class="text-base font-semibold text-destructive">Konto löschen</h2>
+        <p class="mt-1 text-sm text-muted-foreground">Lässt sich nicht rückgängig machen.</p>
+      </div>
+      <!--
+        A typed confirmation rather than a confirm() dialog. Modal dialogs get dismissed by
+        reflex; typing the word is a deliberate act, and it cannot be triggered by a stray
+        Enter key on a focused button.
+      -->
+      <div class="space-y-4 rounded-2xl border border-destructive/50 bg-card p-5 shadow-card">
+        <div class="flex items-start gap-1.5 text-sm">
+          <p>Ihr Konto wird anonymisiert und alle Sitzungen enden.</p>
+          <InfoTip class="-my-0.5">
+            Sicherheitsrelevante Einträge bleiben wie vorgeschrieben erhalten. Sie lassen sich Ihnen
+            danach aber nicht mehr zuordnen.
+          </InfoTip>
+        </div>
+        <div class="flex flex-wrap items-end gap-3">
+          <div class="min-w-56 flex-1 space-y-1.5">
+            <Label for="confirm-erase">
+              Zur Bestätigung <code class="font-mono font-semibold">LÖSCHEN</code> eingeben
+            </Label>
+            <Input id="confirm-erase" v-model="confirmErase" autocomplete="off" />
+          </div>
+          <Button variant="destructive" :disabled="confirmErase !== 'LÖSCHEN' || busy !== null" @click="erase">
+            Mein Konto löschen
+          </Button>
+        </div>
+      </div>
+    </section>
 
     <!--
       Enrollment (ADR-0026): a provisional secret is provisioned, the user scans the QR with an
@@ -347,48 +414,49 @@ async function confirmDisable(): Promise<void> {
     <Dialog :open="enrolOpen" @update:open="(o: boolean) => !o && closeEnrol()">
       <DialogContent class="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Zwei-Faktor-Authentifizierung einrichten</DialogTitle>
+          <DialogTitle>Zwei-Faktor-Anmeldung einrichten</DialogTitle>
           <DialogDescription>
-            Scannen Sie den QR-Code mit Ihrer Authenticator-App (z. B. Microsoft Authenticator)
-            oder tippen Sie den Secret manuell ein.
+            Scannen Sie den QR-Code mit Ihrer Authenticator-App oder tippen Sie den Schlüssel ab.
           </DialogDescription>
         </DialogHeader>
 
-        <div v-if="mfaError" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
+        <div v-if="mfaError" class="rounded-lg bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive" role="alert">
           {{ mfaError }}
         </div>
 
         <!-- Step 1: scan, then confirm with a live code. -->
         <div v-if="recoveryCodes === null" class="space-y-4">
-          <div v-if="enrolment" class="space-y-3">
-            <div class="flex justify-center">
+          <div v-if="enrolment" class="space-y-4">
+            <div class="flex justify-center rounded-xl bg-white p-3">
               <img :src="enrolment.qrDataUrl" alt="QR-Code für die Authenticator-App" class="size-48" />
             </div>
-            <div class="space-y-1">
+            <div class="space-y-1.5">
               <div class="flex items-center justify-between">
-                <span class="text-sm font-medium">Secret</span>
+                <span class="flex items-center gap-1 text-sm font-medium">
+                  Schlüssel
+                  <InfoTip class="-my-1">Falls Ihre App den QR-Code nicht lesen kann, geben Sie diesen Schlüssel von Hand ein.</InfoTip>
+                </span>
                 <Button variant="ghost" size="sm" @click="copySecret">Kopieren</Button>
               </div>
-              <code class="block break-all rounded-md border bg-muted px-3 py-2 text-sm">{{ enrolment.secret }}</code>
+              <code class="block break-all rounded-lg border border-border bg-background px-3.5 py-2.5 font-mono text-sm">{{ enrolment.secret }}</code>
             </div>
             <div class="space-y-1.5">
-              <label for="mfa-confirm" class="text-sm font-medium">Code bestätigen</label>
+              <label for="mfa-confirm" class="text-sm font-medium">Code aus der App</label>
               <OtpInput id="mfa-confirm" v-model="confirmCode" />
             </div>
             <Button class="w-full" :disabled="mfaBusy !== null" @click="submitConfirm">
               {{ mfaBusy === 'confirm' ? 'Bitte warten…' : 'Bestätigen' }}
             </Button>
           </div>
-          <div v-else class="text-sm text-muted-foreground">Provisional-Secret wird vorbereitet…</div>
+          <div v-else class="text-sm text-muted-foreground">Einen Moment, der Schlüssel wird erzeugt…</div>
         </div>
 
         <!-- Step 2: the recovery codes, shown exactly once. -->
         <div v-else class="space-y-3">
-          <div class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-            Speichern Sie diese Codes an einem sicheren Ort. Sie werden nur dieses eine Mal
-            angezeigt und lassen sich später nicht erneut abrufen.
-          </div>
-          <code class="block break-all rounded-md border bg-muted px-3 py-2 text-sm">
+          <p class="rounded-lg bg-warning/10 px-3.5 py-2.5 text-sm font-medium text-warning">
+            Speichern Sie diese Codes sicher. Sie sehen sie nur jetzt.
+          </p>
+          <code class="grid grid-cols-2 gap-1 rounded-lg border border-border bg-background px-3.5 py-3 font-mono text-sm">
             <div v-for="code in recoveryCodes" :key="code">{{ code }}</div>
           </code>
           <Button variant="outline" class="w-full" @click="copyRecoveryCodes">Codes kopieren</Button>
@@ -404,11 +472,11 @@ async function confirmDisable(): Promise<void> {
 
     <ConfirmDialog
       v-model:open="disableOpen"
-      title="Zwei-Faktor-Authentifizierung deaktivieren?"
-      description="Danach reicht wieder Ihr Passwort zur Anmeldung. Eine von der Administration vorgeschriebene MFA bleibt davon unberührt — melden Sie sich bei Ihrer Administration, falls Sie danach nicht mehr anmelden können."
-      confirm-label="Deaktivieren"
+      title="Zwei-Faktor-Anmeldung ausschalten?"
+      description="Danach reicht wieder Ihr Passwort. Verlangt Ihre Administration den zweiten Faktor, gilt das weiterhin. Dann können Sie sich ohne ihn nicht mehr anmelden."
+      confirm-label="Ausschalten"
       :busy="mfaBusy !== null"
       @confirm="confirmDisable"
     />
-  </section>
+  </div>
 </template>
