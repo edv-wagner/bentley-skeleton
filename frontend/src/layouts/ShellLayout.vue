@@ -14,7 +14,7 @@ const ui = useUiStore()
       :class="cn('flex min-h-dvh flex-col transition-[padding]', ui.sidebarCollapsed ? 'md:pl-[4.5rem]' : 'md:pl-64')"
     >
       <AppTopbar />
-      <main class="w-full max-w-7xl flex-1 px-4 py-6 md:px-8 md:py-8">
+      <main class="mx-auto w-full max-w-page flex-1 px-4 py-6 md:px-8 md:py-8 2xl:px-12">
         <RouterView />
       </main>
     </div>

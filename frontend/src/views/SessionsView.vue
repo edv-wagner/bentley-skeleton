@@ -40,7 +40,7 @@ const isMobile = (userAgent: string | null): boolean => /Mobile|Android|iPhone/.
 </script>
 
 <template>
-  <div class="max-w-3xl space-y-6">
+  <div class="mx-auto max-w-3xl space-y-6">
     <Button as-child variant="ghost" size="sm" class="-ml-3 text-muted-foreground">
       <RouterLink :to="{ name: 'account' }"><ArrowLeft /> Zurück zu Ihrem Konto</RouterLink>
     </Button>
