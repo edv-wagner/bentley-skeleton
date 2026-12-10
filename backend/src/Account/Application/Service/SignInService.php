@@ -7,6 +7,7 @@ namespace App\Account\Application\Service;
 use App\Account\Application\IssuedSession;
 use App\Account\Application\TwoFactorChallenge;
 use App\Account\Domain\AccountException;
+use App\Account\Domain\SignInSource;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
@@ -36,7 +37,7 @@ final readonly class SignInService
 
     public function __invoke(string $username, string $password, ?string $ipAddress, ?string $userAgent): IssuedSession|TwoFactorChallenge
     {
-        $user = ($this->authenticate)($username, $password);
+        $user = ($this->authenticate)($username, $password, SignInSource::fromAddress($ipAddress));
         $verifiedHash = $user->passwordHash();
 
         return Atomically::run($this->em, function () use ($user, $verifiedHash, $ipAddress, $userAgent): IssuedSession|TwoFactorChallenge {

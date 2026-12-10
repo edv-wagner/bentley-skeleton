@@ -27,6 +27,17 @@ class User
     private ?DateTimeImmutable $lockedUntil = null;
 
     /**
+     * Failed sign-ins in the hour that began at {@see $failureWindowStartedAt}: the account's own
+     * ceiling, which bounds guessing spread over many sources (ADR-0050). Moved only by the
+     * database, in the same statement as {@see $failedLoginCount}.
+     */
+    #[ORM\Column(type: 'integer', options: ['default' => 0])]
+    private int $failureWindowCount = 0;
+
+    #[ORM\Column(type: 'datetime_immutable', nullable: true)]
+    private ?DateTimeImmutable $failureWindowStartedAt = null;
+
+    /**
      * Bumped whenever anything that could change this user's effective permissions changes:
      * a role, a group membership, an ACE.
      *
@@ -182,6 +193,16 @@ class User
     public function failedLoginCount(): int
     {
         return $this->failedLoginCount;
+    }
+
+    public function failuresInCurrentWindow(): int
+    {
+        return $this->failureWindowCount;
+    }
+
+    public function failureWindowStartedAt(): ?DateTimeImmutable
+    {
+        return $this->failureWindowStartedAt;
     }
 
     public function totpSecretEncrypted(): ?string
@@ -350,8 +371,10 @@ class User
     /**
      * Invalidate every cached permission decision for this user.
      *
-     * Called by the Acl context whenever a grant changes. Cheap on purpose: an integer
-     * increment, no cache traversal, safe under concurrency.
+     * Moves this copy only. The application bumps the stored version with one UPDATE that adds
+     * one (`UserAclVersionProvider`), because an increment made here is written back as an
+     * absolute value, and two of them that read the same version write the same next one
+     * (ADR-0050). This exists for code that builds a user in memory.
      */
     public function bumpAclVersion(): void
     {

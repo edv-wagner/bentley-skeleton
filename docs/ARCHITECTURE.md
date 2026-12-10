@@ -153,14 +153,14 @@ sequenceDiagram
     participant R as Redis
 
     SPA->>API: POST /api/v1/auth/login
-    API->>R: rate limit "login" (IP + username)
+    API->>R: rate limits "login" (IP + username), "login_ip", "login_account"
     alt over limit
         API-->>SPA: 429 problem+json + Retry-After
     end
     API->>DB: load user by citext username
     API->>API: argon2id verify (constant work even if user is absent)
     alt bad credentials
-        API->>DB: failed_login_count++, maybe locked_until
+        API->>DB: failures per account + source++, maybe lock that source (or the account, at 50 an hour)
         API->>DB: SecurityEvent(login_failed)
         API-->>SPA: 401 problem+json (no hint whether the account exists)
     end

@@ -27,7 +27,8 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  */
 #[Route('/api/v1/auth/mfa/verify', name: 'post_verify_two_factor', methods: ['POST'])]
 #[IsGranted('MFA_PENDING')]
-#[RateLimit('totp_verify', keyedBy: 'user')]
+#[RateLimit('totp_verify', keyedBy: 'user+ip')]
+#[RateLimit('mfa_verify_account', keyedBy: 'user')]
 final readonly class VerifyTwoFactorController
 {
     public function __construct(

@@ -13,8 +13,10 @@ use Psr\Clock\ClockInterface;
  *
  * HMAC-SHA1, 6 digits, 30-second period — the values every authenticator app defaults to, so
  * a Microsoft/Google Authenticator scan works with no per-app configuration. Verification
- * tolerates one second of drift either side of the server's clock, which is what the library's
- * leeway of 1 means: it is in seconds, not in 30-second windows.
+ * accepts the code of the previous, the current and the next 30-second step, so a phone whose
+ * clock is up to a step out (or a code typed just as the step rolls over) works. The library's own
+ * leeway is in seconds and is not used. A wider window would be unsafe on its own; it is safe here
+ * because a code is accepted once, the step of the last accepted code being recorded (ADR-0049).
  *
  * The library class is aliased because PHP class names are case-insensitive: the unqualified
  * `TOTP` would collide with the {@see Totp} port imported above, which on a case-insensitive
@@ -53,11 +55,10 @@ final readonly class OtpTotp implements Totp
         $totp = OtpTotpLib::createFromSecret($secret, $this->clock);
         $now = $this->clock->now()->getTimestamp();
 
-        // The library's own tolerance (a leeway of one SECOND, not one step: its leeway is in
-        // seconds and must be shorter than the period), spelled out so that the step the code
-        // matched is known. Each comparison is constant-time inside the library.
-        foreach ([-1, 0, 1] as $drift) {
-            $at = max(0, $now + $drift);
+        // One step either side, spelled out so that the step the code matched is known. Each
+        // comparison is constant-time inside the library.
+        foreach ([-1, 0, 1] as $stepsAway) {
+            $at = max(0, $now + $stepsAway * $totp->getPeriod());
 
             if ($totp->verify($code, $at)) {
                 return intdiv($at - $totp->getEpoch(), $totp->getPeriod());

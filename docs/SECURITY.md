@@ -74,8 +74,9 @@ fetch, which is the failure this whole design exists to prevent.
 | Control | Test |
 |---|---|
 | Rate limits on every credential-touching endpoint | Six rapid bad logins → 429 + `Retry-After` (verified) |
-| `login` keyed on IP **and** username | Verified: a different username from the same IP is not blocked; a case variant of the same username is |
-| Lockout with exponential backoff, capped | `AuthenticateUserService`; the cap stops it becoming a denial of service against the account's owner |
+| Three limits on a login (ADR-0050): address + username (5 / 15 min), address alone (30 / 15 min, against spraying), username alone (200 / hour, too large for one address to fill) | `CredentialGuessingLimitsTest` |
+| Lockout per account **and** source address, with exponential backoff, capped; a ceiling of 50 failures an hour per account bounds guessing from many addresses (ADR-0050) | `LockoutIsPerSourceTest`; knowing a username no longer keeps its owner out, and one address cannot reach the ceiling |
+| Second-factor codes limited per account and address, and per account across addresses | `CredentialGuessingLimitsTest` |
 | Anti-enumeration on login | Identical response whether or not the account exists; login verifies against a dummy argon2id hash when the account does not, so timing matches |
 | Refresh-token reuse detection | Verified: replaying a rotated token revokes the family, and the successor dies too |
 

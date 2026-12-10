@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Api\Audit;
 
+use App\Api\Attribute\RateLimit;
 use App\Api\Security\AuthenticatedUser;
 use App\Audit\Application\Service\ExportPersonalDataService;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -19,6 +20,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  */
 #[Route('/api/v1/me/export', name: 'me_export', methods: ['POST'])]
 #[IsGranted('account.export')]
+#[RateLimit('gdpr_export', keyedBy: 'user')]
 final readonly class ExportMyDataController
 {
     public function __construct(private ExportPersonalDataService $export)

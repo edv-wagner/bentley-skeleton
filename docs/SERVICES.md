@@ -34,6 +34,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `ListUsersService` | Lists the user accounts a caller is permitted to read. |
 | `LoadAdministeredUserService` | Loads the account an administrator acts on, refusing when the administrator may not act on it. |
 | `MintRecoveryCodesService` | Mints a fresh set of single-use recovery codes for a user. |
+| `RecordFailedSignInService` | Counts a failed sign-in against its source address, locking the source or the account at the limit. |
 | `RefreshSessionService` | Exchanges a valid refresh token for a fresh session. |
 | `ResetUserPasswordService` | Resets a user's password to a new system-generated temporary password. |
 | `RevokeAllSessionsService` | Ends every session of one user immediately. |

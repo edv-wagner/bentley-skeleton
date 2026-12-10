@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Api\Audit;
 
+use App\Api\Attribute\RateLimit;
 use App\Api\Security\AuthCookies;
 use App\Api\Security\AuthenticatedUser;
 use App\Audit\Application\Service\ErasePersonalDataService;
@@ -21,6 +22,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  */
 #[Route('/api/v1/me', name: 'me_erase', methods: ['DELETE'])]
 #[IsGranted('account.delete')]
+#[RateLimit('account_erase', keyedBy: 'user')]
 final readonly class EraseMyAccountController
 {
     public function __construct(

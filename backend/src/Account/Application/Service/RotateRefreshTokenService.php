@@ -43,8 +43,9 @@ final readonly class RotateRefreshTokenService
     /**
      * @return array{token: RefreshToken, plaintext: string} the successor, and its plaintext
      *
-     * @throws AccountException on an unknown, expired, revoked or already-used token, or one from a
-     *                          session that began before the account's sessions were last ended
+     * @throws AccountException on an unknown, expired, revoked or already-used token, one from a
+     *                          session that began before the account's sessions were last ended, or
+     *                          one of an account that may not sign in
      */
     public function __invoke(string $presentedPlaintext, ?string $ipAddress, ?string $userAgent): array
     {
@@ -162,6 +163,15 @@ final readonly class RotateRefreshTokenService
             $this->em->flush();
 
             return AccountException::invalidToken();
+        }
+
+        // Before the token is consumed, not after: a suspended account must not be able to refresh
+        // its way to a fresh access token (the check on login would otherwise be bypassable for
+        // 30 days), and a refusal that has already minted a successor has left a credential
+        // behind that reinstating the account would wake up. The account was re-read under the
+        // lock, so the status is the committed one (ADR-0050).
+        if (!$user->status()->canAuthenticate()) {
+            return AccountException::accountNotActive();
         }
 
         return null;

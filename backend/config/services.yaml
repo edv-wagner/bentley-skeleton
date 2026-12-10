@@ -68,6 +68,7 @@ services:
 
     App\Account\Domain\UserRepository: '@App\Account\Infrastructure\Repository\DoctrineUserRepository'
     App\Account\Domain\RefreshTokenRepository: '@App\Account\Infrastructure\Repository\DoctrineRefreshTokenRepository'
+    App\Account\Domain\LoginFailureRepository: '@App\Account\Infrastructure\Repository\DoctrineLoginFailureRepository'
     App\Account\Domain\MfaRecoveryCodeRepository: '@App\Account\Infrastructure\Repository\DoctrineMfaRecoveryCodeRepository'
     App\Account\Application\PasswordHasher: '@App\Account\Infrastructure\Security\SymfonyPasswordHasher'
     App\Account\Application\AccessTokenIssuer: '@App\Account\Infrastructure\Security\JwtAccessTokenIssuer'
@@ -211,6 +212,8 @@ services:
         arguments:
             $factories:
                 login: '@limiter.login'
+                login_ip: '@limiter.login_ip'
+                login_account: '@limiter.login_account'
                 change_password: '@limiter.change_password'
                 refresh: '@limiter.refresh'
                 api_user: '@limiter.api_user'
@@ -218,6 +221,9 @@ services:
                 admin_write: '@limiter.admin_write'
                 totp_verify: '@limiter.totp_verify'
                 recovery_verify: '@limiter.recovery_verify'
+                mfa_verify_account: '@limiter.mfa_verify_account'
+                gdpr_export: '@limiter.gdpr_export'
+                account_erase: '@limiter.account_erase'
                 mfa_enrol: '@limiter.mfa_enrol'
                 mfa_confirm: '@limiter.mfa_confirm'
                 mfa_disable: '@limiter.mfa_disable'

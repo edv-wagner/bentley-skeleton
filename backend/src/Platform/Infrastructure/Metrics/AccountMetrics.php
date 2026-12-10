@@ -32,8 +32,13 @@ final readonly class AccountMetrics implements MetricsSource
             ),
             Metric::gauge(
                 'bentley_accounts_locked',
-                'Accounts currently locked by failed login attempts.',
+                'Accounts currently locked for every address by failed login attempts (the hourly ceiling).',
                 $this->scalar('SELECT COUNT(*) FROM "user" WHERE locked_until > NOW()'),
+            ),
+            Metric::gauge(
+                'bentley_sign_in_sources_locked',
+                'Source addresses currently locked out of one account by failed login attempts.',
+                $this->scalar('SELECT COUNT(*) FROM login_failure WHERE locked_until > NOW()'),
             ),
             Metric::gauge(
                 'bentley_sessions_active',

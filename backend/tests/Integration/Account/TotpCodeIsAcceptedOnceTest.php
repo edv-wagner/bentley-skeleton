@@ -102,6 +102,40 @@ final class TotpCodeIsAcceptedOnceTest extends KernelTestCase
         );
     }
 
+    /**
+     * The tolerance is one step either side (ADR-0050), and a code inside it is still spent once:
+     * what makes a wider window safe is exactly the rule this file is about.
+     */
+    public function testACodeFromThePreviousStepIsAcceptedOnceAndThenRefused(): void
+    {
+        $user = $this->enrolledUser();
+        $previous = AuthenticatorCode::createFromSecret($this->secret, FrameworkClock::get())
+            ->at(max(0, FrameworkClock::get()->now()->getTimestamp() - 30));
+
+        $session = ($this->verify)($user->id(), $previous, '203.0.113.9', 'phpunit');
+        self::assertSame($user->id()->toRfc4122(), $session->userId, 'a code from the previous step opens the session');
+
+        $this->em->clear();
+        $this->expectException(AccountException::class);
+        ($this->verify)($user->id(), $previous, '203.0.113.9', 'phpunit');
+    }
+
+    public function testAStepAtOrBeforeTheLastAcceptedOneIsRefusedEvenWhenItIsWithinTolerance(): void
+    {
+        $user = $this->enrolledUser();
+        $now = FrameworkClock::get()->now()->getTimestamp();
+        $next = AuthenticatorCode::createFromSecret($this->secret, FrameworkClock::get())->at(max(0, $now + 30));
+        $current = AuthenticatorCode::createFromSecret($this->secret, FrameworkClock::get())->at(max(0, $now));
+
+        ($this->verify)($user->id(), $next, '203.0.113.9', 'phpunit');
+        $this->em->clear();
+
+        // The next step was accepted, so the current one is behind the recorded step: a code seen
+        // a moment ago must not become usable because the window is wider than the step.
+        $this->expectException(AccountException::class);
+        ($this->verify)($user->id(), $current, '203.0.113.9', 'phpunit');
+    }
+
     private function enrolledUser(): User
     {
         $encryptor = self::getContainer()->get(SecretEncryptor::class);

@@ -6,6 +6,7 @@ namespace App\Tests\Integration\Account;
 
 use App\Account\Application\Service\AuthenticateUserService;
 use App\Account\Domain\AccountException;
+use App\Account\Domain\SignInSource;
 use App\Account\Domain\User;
 use App\Shared\Domain\Clock;
 use App\Shared\Domain\ProblemKind;
@@ -16,6 +17,7 @@ use DateTimeZone;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * The failed-login counter counts every failure, however many requests fail at once (ADR-0049).
@@ -24,11 +26,16 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * value, so requests that failed at the same time each wrote "the value I read, plus one" and
  * all but one of their failures were lost: parallel guesses came out with a short back-off and,
  * if enough overlapped, never reached the threshold at all.
+ *
+ * Two counts are kept since ADR-0050: the failures of the account (informational, and the base of
+ * its hourly ceiling) and the failures of one source address against it (which is what locks).
+ * Both are held to the same rule.
  */
 #[CoversClass(AuthenticateUserService::class)]
 final class FailedLoginCountIsAtomicTest extends KernelTestCase
 {
     private const string PASSWORD = 'the-right-password';
+    private const string ADDRESS = '203.0.113.9';
 
     private EntityManagerInterface $em;
     private Clock $clock;
@@ -75,6 +82,46 @@ final class FailedLoginCountIsAtomicTest extends KernelTestCase
         );
     }
 
+    /** The same race on the count of the source, which is the one that locks. */
+    public function testTwoConcurrentFailuresFromOneSourceAreBothCounted(): void
+    {
+        $user = $this->user();
+        $source = SignInSource::fromAddress(self::ADDRESS);
+        $this->failToSignIn($user);
+        self::assertSame(1, $this->failedFromSource($user), 'the first failure creates the count of the source');
+
+        $window = RaceWindow::beforeStatement('/^INSERT INTO login_failure/', function () use ($user, $source): void {
+            $this->em->getConnection()->executeStatement(
+                'UPDATE login_failure SET failed_count = failed_count + 1 WHERE user_id = :id AND source = :source',
+                ['id' => $user->id()->toRfc4122(), 'source' => $source->key()],
+            );
+        });
+
+        $this->failToSignIn($user);
+
+        self::assertTrue($window->fired(), 'The race window never opened: the service never counted the source.');
+        self::assertSame(3, $this->failedFromSource($user), 'a failure from the source was lost');
+    }
+
+    /** Two requests that each see no row for the source, and both create it. */
+    public function testTwoFirstFailuresFromANewSourceAreBothCounted(): void
+    {
+        $user = $this->user();
+        $source = SignInSource::fromAddress(self::ADDRESS);
+
+        $window = RaceWindow::beforeStatement('/^INSERT INTO login_failure/', function () use ($user, $source): void {
+            $this->em->getConnection()->executeStatement(
+                'INSERT INTO login_failure (id, user_id, source, failed_count, updated_at) VALUES (:id, :user, :source, 1, NOW())',
+                ['id' => Uuid::v7()->toRfc4122(), 'user' => $user->id()->toRfc4122(), 'source' => $source->key()],
+            );
+        });
+
+        $this->failToSignIn($user);
+
+        self::assertTrue($window->fired());
+        self::assertSame(2, $this->failedFromSource($user), 'the request that lost the race to create the row was not counted');
+    }
+
     public function testTheFifthFailureLocksTheAccountAndTheCorrectPasswordIsThenRefused(): void
     {
         $user = $this->user();
@@ -92,7 +139,7 @@ final class FailedLoginCountIsAtomicTest extends KernelTestCase
         self::assertEqualsWithDelta(60, $lockedUntil->getTimestamp() - $this->clock->now()->getTimestamp(), 3, 'the first lock lasts a minute');
 
         try {
-            ($this->authenticate)($user->username(), self::PASSWORD);
+            ($this->authenticate)($user->username(), self::PASSWORD, $this->source());
             self::fail('A locked account signed in with the correct password.');
         } catch (AccountException $locked) {
             self::assertStringContainsString('Too many failed attempts', $locked->getMessage());
@@ -104,10 +151,7 @@ final class FailedLoginCountIsAtomicTest extends KernelTestCase
     public function testEachFailureBeyondTheThresholdDoublesTheLock(): void
     {
         $user = $this->user();
-        $this->em->getConnection()->executeStatement(
-            'UPDATE "user" SET failed_login_count = 5, locked_until = :past WHERE id = :id',
-            ['past' => $this->clock->now()->modify('-1 minute')->format('Y-m-d H:i:s'), 'id' => $user->id()->toRfc4122()],
-        );
+        $this->seedSourceFailures($user, 5, $this->clock->now()->modify('-1 minute'));
 
         $this->failToSignIn($user);
 
@@ -123,21 +167,19 @@ final class FailedLoginCountIsAtomicTest extends KernelTestCase
         $this->failToSignIn($user);
         self::assertSame(2, $this->failedLogins($user));
 
-        ($this->authenticate)($user->username(), self::PASSWORD);
+        ($this->authenticate)($user->username(), self::PASSWORD, $this->source());
 
         self::assertSame(0, $this->failedLogins($user));
+        self::assertSame(0, $this->failedFromSource($user), 'the count of the source goes with the success');
         self::assertNull($this->lockedUntil($user));
     }
 
     public function testALockThatHasExpiredNoLongerRefusesTheCorrectPassword(): void
     {
         $user = $this->user();
-        $this->em->getConnection()->executeStatement(
-            'UPDATE "user" SET failed_login_count = 5, locked_until = :past WHERE id = :id',
-            ['past' => $this->clock->now()->modify('-1 second')->format('Y-m-d H:i:s'), 'id' => $user->id()->toRfc4122()],
-        );
+        $this->seedSourceFailures($user, 5, $this->clock->now()->modify('-1 second'));
 
-        $signedIn = ($this->authenticate)($user->username(), self::PASSWORD);
+        $signedIn = ($this->authenticate)($user->username(), self::PASSWORD, $this->source());
 
         self::assertTrue($signedIn->id()->equals($user->id()));
     }
@@ -151,11 +193,39 @@ final class FailedLoginCountIsAtomicTest extends KernelTestCase
         $this->em->clear();
 
         try {
-            ($this->authenticate)($user->username(), 'a-wrong-password');
+            ($this->authenticate)($user->username(), 'a-wrong-password', $this->source());
             self::fail('A wrong password signed in.');
         } catch (AccountException $failure) {
             self::assertSame(ProblemKind::Unauthenticated, $failure->kind());
         }
+    }
+
+    private function source(): SignInSource
+    {
+        return SignInSource::fromAddress(self::ADDRESS);
+    }
+
+    private function seedSourceFailures(User $user, int $count, DateTimeImmutable $lockedUntil): void
+    {
+        $this->em->getConnection()->executeStatement(
+            'INSERT INTO login_failure (id, user_id, source, failed_count, locked_until, updated_at) VALUES (:id, :user, :source, :count, :until, NOW())',
+            [
+                'id' => Uuid::v7()->toRfc4122(),
+                'user' => $user->id()->toRfc4122(),
+                'source' => $this->source()->key(),
+                'count' => $count,
+                'until' => $lockedUntil->format('Y-m-d H:i:s'),
+            ],
+        );
+    }
+
+    private function failedFromSource(User $user): int
+    {
+        return Sql::int(
+            $this->em->getConnection(),
+            'SELECT COALESCE(SUM(failed_count), 0) FROM login_failure WHERE user_id = :id AND source = :source',
+            ['id' => $user->id()->toRfc4122(), 'source' => $this->source()->key()],
+        );
     }
 
     private function user(): User
@@ -178,11 +248,12 @@ final class FailedLoginCountIsAtomicTest extends KernelTestCase
         );
     }
 
+    /** The lock of the source: what a run of failures from one address earns. */
     private function lockedUntil(User $user): ?DateTimeImmutable
     {
         $value = $this->em->getConnection()->fetchOne(
-            'SELECT locked_until FROM "user" WHERE id = :id',
-            ['id' => $user->id()->toRfc4122()],
+            'SELECT locked_until FROM login_failure WHERE user_id = :id AND source = :source',
+            ['id' => $user->id()->toRfc4122(), 'source' => $this->source()->key()],
         );
 
         if (!\is_string($value)) {
@@ -191,7 +262,7 @@ final class FailedLoginCountIsAtomicTest extends KernelTestCase
 
         $until = new DateTimeImmutable($value, new DateTimeZone('UTC'));
 
-        // The current code stores "a second ago" below the threshold, meaning "not locked".
+        // A lock that has run out reads as no lock.
         return $until > $this->clock->now() ? $until : null;
     }
 }

@@ -46,27 +46,42 @@ final readonly class RateLimitSubscriber
             return;
         }
 
-        $attribute = $event->getAttributes(RateLimit::class)[0] ?? null;
+        $request = $event->getRequest();
 
-        if (!$attribute instanceof RateLimit) {
-            return;
+        // The tightest answer wins the headers; the first refusal ends the walk, so a request that
+        // is already turned away does not spend the budget of the limits listed after it.
+        $reported = null;
+
+        foreach ($event->getAttributes(RateLimit::class) as $attribute) {
+            if (!$attribute instanceof RateLimit) {
+                continue;
+            }
+
+            $factory = $this->limiters->get($attribute->policy);
+
+            if (!$factory instanceof RateLimiterFactoryInterface) {
+                // An endpoint naming a policy that does not exist is a configuration bug, but it
+                // must not take the endpoint down. It is caught by the architecture test that
+                // asserts every declared policy is configured.
+                continue;
+            }
+
+            $limit = $factory->create($this->keyFor($attribute, $request))->consume();
+
+            if (!$limit->isAccepted()) {
+                $request->attributes->set(self::ATTRIBUTE, $limit);
+                $event->setController(fn (): JsonResponse => $this->refuse($limit, $request->getPathInfo()));
+
+                return;
+            }
+
+            if (!$reported instanceof \Symfony\Component\RateLimiter\RateLimit || $limit->getRemainingTokens() < $reported->getRemainingTokens()) {
+                $reported = $limit;
+            }
         }
 
-        $factory = $this->limiters->get($attribute->policy);
-
-        if (!$factory instanceof RateLimiterFactoryInterface) {
-            // An endpoint naming a policy that does not exist is a configuration bug, but it
-            // must not take the endpoint down. It is caught by the architecture test that
-            // asserts every declared policy is configured.
-            return;
-        }
-
-        $limit = $factory->create($this->keyFor($attribute, $event->getRequest()))->consume();
-
-        $event->getRequest()->attributes->set(self::ATTRIBUTE, $limit);
-
-        if (!$limit->isAccepted()) {
-            $event->setController(fn (): JsonResponse => $this->refuse($limit, $event->getRequest()->getPathInfo()));
+        if ($reported instanceof \Symfony\Component\RateLimiter\RateLimit) {
+            $request->attributes->set(self::ATTRIBUTE, $reported);
         }
     }
 
@@ -87,12 +102,18 @@ final readonly class RateLimitSubscriber
     /**
      * What the limit counts against.
      *
-     * `ip+payload` is the important one. Keyed on IP alone, an attacker rotates addresses and
-     * keeps guessing one account; keyed on the email alone, they spray many accounts from one
-     * host. Combining them closes both, which is why `login` uses it.
+     * The choice decides who a limit stops, and who it can be turned against:
      *
-     * The payload value is hashed, so the limiter's storage never holds an email address in
-     * plaintext — a Redis dump should not be a user list.
+     *  - `ip+payload` bounds one address trying one value (login: one username). A guesser uses up
+     *    only their own bucket, so it cannot be used to keep the owner out.
+     *  - `ip` alone bounds one address trying many values: spraying one password over many accounts.
+     *  - `payload` alone bounds one value tried from many addresses. It is shared by everyone who
+     *    tries it, so its limit must be one that no single address can reach by itself.
+     *  - `user+ip` is the same as `ip+payload` for a caller who is signed in (second-factor codes).
+     *  - `user` is one signed-in caller's budget, whatever the address.
+     *
+     * The payload value is hashed, so the limiter's storage never holds a username in plaintext:
+     * a Redis dump should not be a user list.
      */
     private function keyFor(RateLimit $attribute, Request $request): string
     {
@@ -103,6 +124,8 @@ final readonly class RateLimitSubscriber
 
         return match ($attribute->keyedBy) {
             'user' => 'user:'.$this->currentUserId($request),
+            'user+ip' => \sprintf('user:%s|ip:%s', $this->currentUserId($request), $ip),
+            'payload' => 'f:'.hash('xxh128', $this->payloadValue($request, $attribute->payloadField)),
             'ip+payload' => \sprintf('ip:%s|f:%s', $ip, hash('xxh128', $this->payloadValue($request, $attribute->payloadField))),
             default => 'ip:'.$ip,
         };
@@ -131,9 +154,9 @@ final readonly class RateLimitSubscriber
 
         $value = $decoded[$field] ?? '';
 
-        // Lower-cased so Alice@example.com and alice@example.com share one bucket; otherwise
-        // changing the capitalisation resets the counter.
-        return \is_string($value) ? mb_strtolower($value) : '';
+        // Lower-cased and trimmed so Alice and " alice" share one bucket with alice; otherwise
+        // changing the capitalisation or adding a space resets the counter.
+        return \is_string($value) ? mb_strtolower(trim($value)) : '';
     }
 
     private function refuse(\Symfony\Component\RateLimiter\RateLimit $limit, string $instance): JsonResponse

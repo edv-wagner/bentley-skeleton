@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Account\Infrastructure\Repository;
 
+use App\Account\Domain\AccountFailures;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use DateTimeImmutable;
@@ -46,16 +47,38 @@ final readonly class DoctrineUserRepository implements UserRepository
         return $this->em->getRepository(User::class)->findOneBy(['username' => $username]);
     }
 
-    public function recordFailedLogin(Uuid $id): int
+    public function recordFailedLogin(Uuid $id, DateTimeImmutable $now, int $windowSeconds): AccountFailures
     {
-        $count = $this->em->getConnection()->fetchOne(
-            'UPDATE "user" SET failed_login_count = failed_login_count + 1 WHERE id = :id RETURNING failed_login_count',
-            ['id' => $id->toRfc4122()],
+        $connection = $this->em->getConnection();
+
+        $row = $connection->fetchAssociative(
+            'UPDATE "user" SET'
+            .' failed_login_count = failed_login_count + 1,'
+            .' failure_window_count = CASE WHEN failure_window_started_at IS NULL OR failure_window_started_at <= :edge THEN 1 ELSE failure_window_count + 1 END,'
+            .' failure_window_started_at = CASE WHEN failure_window_started_at IS NULL OR failure_window_started_at <= :edge THEN :now ELSE failure_window_started_at END'
+            .' WHERE id = :id RETURNING failed_login_count, failure_window_count, failure_window_started_at',
+            [
+                'edge' => $now->modify(\sprintf('-%d seconds', $windowSeconds)),
+                'now' => $now,
+                'id' => $id->toRfc4122(),
+            ],
+            ['edge' => Types::DATETIME_IMMUTABLE, 'now' => Types::DATETIME_IMMUTABLE],
         );
 
         // A missing row returns nothing. The caller has just loaded this account, so that is an
         // account erased in the meantime, which has no count to speak of.
-        return \is_int($count) ? $count : 0;
+        if (false === $row) {
+            return new AccountFailures(0, 0, $now);
+        }
+
+        $startedAt = $connection->convertToPHPValue($row['failure_window_started_at'], Types::DATETIME_IMMUTABLE);
+        \assert(\is_int($row['failed_login_count']) && \is_int($row['failure_window_count']));
+
+        return new AccountFailures(
+            $row['failed_login_count'],
+            $row['failure_window_count'],
+            $startedAt instanceof DateTimeImmutable ? $startedAt : $now,
+        );
     }
 
     public function lockUntil(Uuid $id, DateTimeImmutable $until): void

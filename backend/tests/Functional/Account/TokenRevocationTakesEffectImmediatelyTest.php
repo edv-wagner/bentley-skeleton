@@ -171,7 +171,122 @@ final class TokenRevocationTakesEffectImmediatelyTest extends ApiTestCase
         self::assertNull($this->refreshCookieValue(), 'no refresh family may be opened by a revoked challenge');
     }
 
+    /**
+     * The control for the tests below: the same exchange, with nothing revoked, succeeds. Without
+     * it a 401 further down could be the code or the clock refusing, not the revocation.
+     */
+    public function testAnUntouchedPendingChallengeIsExchangedForASession(): void
+    {
+        ['challenge' => $challenge, 'secret' => $secret] = $this->challengeOfAnEnrolledUser('untouched');
+
+        $this->nextTimeStep();
+        $this->replay($challenge, 'POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)]);
+
+        self::assertResponseIsSuccessful('the exchange itself must work, or the refusals below prove nothing');
+        self::assertNotNull($this->refreshCookieValue());
+    }
+
+    /**
+     * The owner changes their own password, which sets the marker to the CURRENT second rather
+     * than the next (ADR-0048), so a challenge issued in an earlier second is behind it.
+     */
+    public function testAPendingMfaChallengeCannotBeExchangedAfterTheOwnerChangesTheirPassword(): void
+    {
+        ['owner' => $owner, 'challenge' => $challenge, 'secret' => $secret] = $this->challengeOfAnEnrolledUser('own-change');
+
+        // The marker of a password change spares the second it happens in; the challenge has to be
+        // older than that second, as a real one is (see testChangingYourPasswordEnds...).
+        sleep(1);
+        $this->replay($owner, 'POST', '/api/v1/auth/change-password', [
+            'currentPassword' => self::PASSWORD,
+            'newPassword' => self::NEW_PASSWORD,
+        ]);
+        self::assertResponseStatusCodeSame(204);
+
+        $this->assertChallengeIsRefused($challenge, $secret, 'a challenge issued before the owner changed the password must not become a session');
+    }
+
+    public function testAPendingMfaChallengeCannotBeExchangedAfterTheOwnerSignsOutEverywhere(): void
+    {
+        ['owner' => $owner, 'challenge' => $challenge, 'secret' => $secret] = $this->challengeOfAnEnrolledUser('own-logout-all');
+
+        $this->replay($owner, 'POST', '/api/v1/auth/logout-all');
+        self::assertResponseIsSuccessful();
+
+        $this->assertChallengeIsRefused($challenge, $secret, 'sign out everywhere must also end a pending challenge');
+    }
+
+    public function testAPendingMfaChallengeCannotBeExchangedAfterTheAccountIsSuspended(): void
+    {
+        ['user' => $user, 'challenge' => $challenge, 'secret' => $secret] = $this->challengeOfAnEnrolledUser('suspended-challenge');
+
+        $this->logOut();
+        $this->logIn($this->delegate());
+        $this->json('PATCH', $this->adminUrl($user, 'status'), ['status' => 'suspended'], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->assertChallengeIsRefused($challenge, $secret, 'a suspended account must not turn a challenge into a session');
+    }
+
+    public function testAPendingMfaChallengeCannotBeExchangedAfterAnAdministratorRevokesTheSessions(): void
+    {
+        ['user' => $user, 'challenge' => $challenge, 'secret' => $secret] = $this->challengeOfAnEnrolledUser('admin-revoked');
+
+        $this->logOut();
+        $this->logIn($this->delegate());
+        $this->json('POST', $this->adminUrl($user, 'sessions/revoke'), [], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->assertChallengeIsRefused($challenge, $secret, 'an administrator ending the sessions must also end a pending challenge');
+    }
+
+    public function testAPendingMfaChallengeCannotBeExchangedAfterAnAdministratorResetsTheSecondFactor(): void
+    {
+        ['user' => $user, 'challenge' => $challenge, 'secret' => $secret] = $this->challengeOfAnEnrolledUser('admin-mfa-reset');
+
+        $this->logOut();
+        $this->logIn($this->delegate());
+        $this->json('POST', $this->adminUrl($user, 'mfa/reset'), [], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->assertChallengeIsRefused($challenge, $secret, 'the factor the challenge was waiting for no longer exists');
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * An enrolled user who holds a full session ("the owner") and for whom a password login has
+     * produced a pending challenge ("the challenge", as an attacker who knows the password has).
+     *
+     * @return array{user: User, owner: list<Cookie>, challenge: list<Cookie>, secret: string}
+     */
+    private function challengeOfAnEnrolledUser(string $name): array
+    {
+        $user = $this->createUser($name);
+        ['secret' => $secret] = $this->enrolAndConfirm($user);
+        $owner = $this->cookiesOfTheCurrentSession();
+
+        $this->logOut();
+        $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
+        self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
+        $challenge = $this->cookiesOfTheCurrentSession();
+        $this->logOut();
+
+        return ['user' => $user, 'owner' => $owner, 'challenge' => $challenge, 'secret' => $secret];
+    }
+
+    /**
+     * @param list<Cookie> $challenge
+     */
+    private function assertChallengeIsRefused(array $challenge, string $secret, string $message): void
+    {
+        // A step after enrolment: the revoked challenge is the only thing that may refuse this code.
+        $this->nextTimeStep();
+        $this->replay($challenge, 'POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)]);
+
+        self::assertResponseStatusCodeSame(401, $message);
+        self::assertNull($this->refreshCookieValue(), 'no refresh family may be opened by a revoked challenge');
+    }
 
     /**
      * @return list<Cookie>

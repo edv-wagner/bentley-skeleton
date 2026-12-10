@@ -28,13 +28,15 @@ interface UserRepository
     public function findByUsername(string $username): ?User;
 
     /**
-     * Count one more failed sign-in for the account and return the count after it.
+     * Count one more failed sign-in for the account and return its counts after it.
      *
      * Incremented in the database, not in the entity: requests that fail at the same time each
      * read the same value, and writing "the value I read, plus one" back loses all but one of
-     * them (ADR-0049). The caller bases the lock on the returned number, not on what it read.
+     * them (ADR-0049). The same statement keeps the count of the current window, which starts
+     * afresh once `$windowSeconds` have passed since it began. The caller bases the lock on the
+     * returned numbers, not on what it read.
      */
-    public function recordFailedLogin(Uuid $id): int;
+    public function recordFailedLogin(Uuid $id, DateTimeImmutable $now, int $windowSeconds): AccountFailures;
 
     /**
      * Lock the account until `$until`, never shortening a lock that already runs longer.

@@ -94,7 +94,7 @@ them have a safe default.
 
 **Authentication** — argon2id, RS256 access tokens (10 min), opaque refresh tokens rotated
 on every use with reuse detection that revokes the whole family, admin-issued username
-credentials with one-time temporary passwords, per-account lockout with exponential
+credentials with one-time temporary passwords, per-account-and-address lockout with exponential
 backoff, HIBP k-anonymity password checks, session and device management. Everything in
 `__Host-` cookies.
 
