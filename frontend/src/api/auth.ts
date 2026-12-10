@@ -122,10 +122,10 @@ export const disableMfa = (password: string, code: string) =>
 /** An administrator enforces or lifts the MFA requirement on one user. Requires `user.update`. */
 export const adminSetMfaRequired = (userId: string, required: boolean) =>
   api.put<{ id: string; mfaRequired: boolean }>(
-    `/api/v1/admin/users/${userId}/mfa/required`,
+    `/api/v1/admin/users/${encodeURIComponent(userId)}/mfa/required`,
     { required },
   )
 
 /** An administrator strips a user's factor and clears the requirement. Requires `user.update`. */
 export const adminResetMfa = (userId: string) =>
-  api.post<void>(`/api/v1/admin/users/${userId}/mfa/reset`, {})
+  api.post<void>(`/api/v1/admin/users/${encodeURIComponent(userId)}/mfa/reset`, {})

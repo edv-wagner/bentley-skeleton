@@ -7,13 +7,14 @@ namespace App\Account\Application\Service;
 use App\Account\Application\AccessTokenIssuer;
 use App\Account\Application\TwoFactorChallenge;
 use App\Account\Domain\User;
+use App\Shared\Domain\SecretGenerator;
 
 /**
  * @responsibility Mints the short-lived challenge token for a pending second factor.
  */
 final readonly class IssueTwoFactorChallengeService
 {
-    public function __construct(private AccessTokenIssuer $accessTokens)
+    public function __construct(private AccessTokenIssuer $accessTokens, private SecretGenerator $secrets)
     {
     }
 
@@ -27,6 +28,7 @@ final readonly class IssueTwoFactorChallengeService
             // not the normal access TTL — otherwise the cookie outlives the token and the
             // browser keeps sending a token that no longer decodes.
             accessTtlSeconds: $this->accessTokens->challengeTtlSeconds(),
+            csrfToken: $this->secrets->generate(16),
         );
     }
 }

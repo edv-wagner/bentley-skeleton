@@ -81,7 +81,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $setCookies = $this->setCookieList();
         self::assertNotNull($this->setCookieFor($setCookies, $this->authCookies->accessName()), 'The challenge rides in the access-cookie slot.');
         self::assertNull($this->setCookieFor($setCookies, $this->authCookies->refreshName()), 'No refresh cookie is issued before the second factor verifies.');
-        self::assertNull($this->setCookieFor($setCookies, $this->authCookies->csrfName()), 'No CSRF cookie is issued before the second factor verifies.');
+        self::assertNotNull($this->setCookieFor($setCookies, $this->authCookies->csrfName()), 'The pending login carries a CSRF cookie so its verify requests are protected (ADR-0053).');
 
         $access = (string) $this->setCookieFor($setCookies, $this->authCookies->accessName());
         self::assertStringContainsString('httponly', strtolower($access));
@@ -102,7 +102,7 @@ final class TwoFactorFlowTest extends ApiTestCase
 
         // Enrolment spent this step's code; the verification is a step later.
         $this->nextTimeStep();
-        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)]);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)], $this->csrfHeader());
         self::assertResponseIsSuccessful();
 
         $body = $this->responseJson();
@@ -133,14 +133,14 @@ final class TwoFactorFlowTest extends ApiTestCase
         $code = $this->totpCode($secret);
 
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
-        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $code]);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $code], $this->csrfHeader());
         self::assertResponseIsSuccessful('Precondition: the code is valid the first time.');
 
         $this->logOut();
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
-        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $code]);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $code], $this->csrfHeader());
         self::assertResponseStatusCodeSame(401, 'an accepted TOTP code was accepted a second time');
         self::assertSame('The authentication code is incorrect or has expired.', $this->responseJson()['detail'] ?? null);
     }
@@ -159,7 +159,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
         // The same instant, so the same code that enrolment has just consumed.
-        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)]);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)], $this->csrfHeader());
 
         self::assertResponseStatusCodeSame(401, 'the code that confirmed enrolment completed a login');
     }
@@ -176,7 +176,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $good = $this->totpCode($secret);
         $wrong = '000000' === $good ? '111111' : '000000';
 
-        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $wrong]);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $wrong], $this->csrfHeader());
         self::assertResponseStatusCodeSame(401);
         self::assertResponseHeaderSame('Content-Type', 'application/problem+json');
         self::assertSame(
@@ -208,7 +208,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
-        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => '000000']);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => '000000'], $this->csrfHeader());
         self::assertResponseStatusCodeSame(401, 'An undecryptable secret must look like a wrong code, not a server error.');
         self::assertResponseHeaderSame('Content-Type', 'application/problem+json');
         self::assertSame(
@@ -250,7 +250,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
-        $this->json('POST', '/api/v1/auth/mfa/recovery/verify', ['code' => $codes[0]]);
+        $this->json('POST', '/api/v1/auth/mfa/recovery/verify', ['code' => $codes[0]], $this->csrfHeader());
         self::assertResponseIsSuccessful('A valid recovery code completes the session.');
         self::assertSame('verified', $this->responseJson()['mfaRequired'] ?? null);
 
@@ -259,7 +259,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
-        $this->json('POST', '/api/v1/auth/mfa/recovery/verify', ['code' => $codes[0]]);
+        $this->json('POST', '/api/v1/auth/mfa/recovery/verify', ['code' => $codes[0]], $this->csrfHeader());
         self::assertResponseStatusCodeSame(401, 'A burned recovery code must be refused on its second use.');
     }
 

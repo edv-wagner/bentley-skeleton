@@ -71,13 +71,13 @@ export interface AdminUserDetail {
 }
 
 export const describeUser = (id: string) =>
-  api.get<AdminUserDetail>(`/api/v1/admin/users/${id}`)
+  api.get<AdminUserDetail>(`/api/v1/admin/users/${encodeURIComponent(id)}`)
 
 export const updateUser = (id: string, username: string) =>
-  api.patch<{ id: string; username: string }>(`/api/v1/admin/users/${id}`, { username })
+  api.patch<{ id: string; username: string }>(`/api/v1/admin/users/${encodeURIComponent(id)}`, { username })
 
 export const revokeUserSessions = (id: string) =>
-  api.post<{ sessionsRevoked: number }>(`/api/v1/admin/users/${id}/sessions/revoke`)
+  api.post<{ sessionsRevoked: number }>(`/api/v1/admin/users/${encodeURIComponent(id)}/sessions/revoke`)
 
 export interface CreatedUser {
   id: string
@@ -104,18 +104,18 @@ export const createUser = (username: string) =>
  */
 export const resetUserPassword = (id: string) =>
   api.post<{ id: string; username: string; temporaryPassword: string }>(
-    `/api/v1/admin/users/${id}/password`,
+    `/api/v1/admin/users/${encodeURIComponent(id)}/password`,
   )
 
 export const changeUserStatus = (id: string, status: UserStatus) =>
-  api.patch<{ id: string; status: UserStatus }>(`/api/v1/admin/users/${id}/status`, { status })
+  api.patch<{ id: string; status: UserStatus }>(`/api/v1/admin/users/${encodeURIComponent(id)}/status`, { status })
 
 /** Anonymises rather than deletes: the audit trail has to outlive the erasure it records. */
 export const eraseUser = (id: string) =>
-  api.delete<{ erased: boolean; sessionsRevoked: number }>(`/api/v1/admin/users/${id}`)
+  api.delete<{ erased: boolean; sessionsRevoked: number }>(`/api/v1/admin/users/${encodeURIComponent(id)}`)
 
 export const assignRole = (id: string, role: string) =>
-  api.post<{ userId: string; role: string }>(`/api/v1/admin/users/${id}/roles`, { role })
+  api.post<{ userId: string; role: string }>(`/api/v1/admin/users/${encodeURIComponent(id)}/roles`, { role })
 
 export const revokeRole = (id: string, role: string) =>
-  api.delete<{ userId: string; role: string }>(`/api/v1/admin/users/${id}/roles/${role}`)
+  api.delete<{ userId: string; role: string }>(`/api/v1/admin/users/${encodeURIComponent(id)}/roles/${encodeURIComponent(role)}`)

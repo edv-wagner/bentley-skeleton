@@ -136,7 +136,7 @@ final class PermissionResolverTest extends TestCase
     {
         $folder = new Folder();
         $note = new Note($folder);
-        $this->grant(AclSubjectType::User, $this->userId, $folder->id());
+        $this->grant(AclSubjectType::User, $this->userId, $folder->id(), resourceClass: Folder::class);
 
         self::assertTrue($this->resolver->isGranted($this->userId, self::PERMISSION, $note));
     }
@@ -145,7 +145,7 @@ final class PermissionResolverTest extends TestCase
     {
         $folder = new Folder();
         $note = new Note($folder);
-        $this->grant(AclSubjectType::User, $this->userId, $folder->id());
+        $this->grant(AclSubjectType::User, $this->userId, $folder->id(), resourceClass: Folder::class);
 
         self::assertSame(AclTier::Inherited, $this->resolver->explain($this->userId, self::PERMISSION, $note)->tier);
     }
@@ -154,7 +154,7 @@ final class PermissionResolverTest extends TestCase
     {
         $folder = new Folder();
         $note = new Note($folder);
-        $this->grant(AclSubjectType::User, $this->userId, $folder->id(), AclEffect::Allow);
+        $this->grant(AclSubjectType::User, $this->userId, $folder->id(), AclEffect::Allow, resourceClass: Folder::class);
         $this->grant(AclSubjectType::User, $this->userId, $note->id(), AclEffect::Deny);
 
         self::assertFalse($this->resolver->isGranted($this->userId, self::PERMISSION, $note));
@@ -165,7 +165,7 @@ final class PermissionResolverTest extends TestCase
         $grandparent = new Folder();
         $parent = new Folder($grandparent);
         $note = new Note($parent);
-        $this->grant(AclSubjectType::User, $this->userId, $grandparent->id());
+        $this->grant(AclSubjectType::User, $this->userId, $grandparent->id(), resourceClass: Folder::class);
 
         self::assertTrue($this->resolver->isGranted($this->userId, self::PERMISSION, $note));
     }
@@ -175,8 +175,8 @@ final class PermissionResolverTest extends TestCase
         $grandparent = new Folder();
         $parent = new Folder($grandparent);
         $note = new Note($parent);
-        $this->grant(AclSubjectType::User, $this->userId, $grandparent->id(), AclEffect::Allow);
-        $this->grant(AclSubjectType::User, $this->userId, $parent->id(), AclEffect::Deny);
+        $this->grant(AclSubjectType::User, $this->userId, $grandparent->id(), AclEffect::Allow, resourceClass: Folder::class);
+        $this->grant(AclSubjectType::User, $this->userId, $parent->id(), AclEffect::Deny, resourceClass: Folder::class);
 
         self::assertFalse($this->resolver->isGranted($this->userId, self::PERMISSION, $note));
     }
@@ -354,11 +354,12 @@ final class PermissionResolverTest extends TestCase
         ?Uuid $resourceId,
         AclEffect $effect = AclEffect::Allow,
         ?DateTimeImmutable $expiresAt = null,
+        string $resourceClass = Note::class,
     ): void {
         $this->entries->add(new AclEntry(
             $type,
             $subjectId,
-            Note::class,
+            $resourceClass,
             $resourceId,
             $this->permission,
             $effect,

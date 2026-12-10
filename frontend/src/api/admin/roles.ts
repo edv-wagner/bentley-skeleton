@@ -16,11 +16,11 @@ export const createRole = (name: string, description: string | null) =>
 
 /** Only the description. Role names are in every access token, so renaming one is not offered. */
 export const updateRole = (id: string, description: string | null) =>
-  api.patch<AdminRole>(`/api/v1/admin/roles/${id}`, { description })
+  api.patch<AdminRole>(`/api/v1/admin/roles/${encodeURIComponent(id)}`, { description })
 
 /** Replaces the whole set. A delta would race with another administrator's open screen. */
 export const setRolePermissions = (id: string, permissions: string[]) =>
-  api.put<AdminRole>(`/api/v1/admin/roles/${id}/permissions`, { permissions })
+  api.put<AdminRole>(`/api/v1/admin/roles/${encodeURIComponent(id)}/permissions`, { permissions })
 
 export const deleteRole = (id: string) =>
-  api.delete<{ name: string; deleted: boolean }>(`/api/v1/admin/roles/${id}`)
+  api.delete<{ name: string; deleted: boolean }>(`/api/v1/admin/roles/${encodeURIComponent(id)}`)

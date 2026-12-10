@@ -9,6 +9,7 @@ use App\Acl\Domain\AclEntry;
 use App\Acl\Domain\AclEntryRepository;
 use App\Acl\Domain\AclTier;
 use App\Acl\Domain\PermissionDecision;
+use App\Acl\Domain\ResourceRef;
 use App\Acl\Domain\RoleRepository;
 use App\Acl\Domain\SubjectRepository;
 use App\Acl\Domain\SubjectSet;
@@ -145,16 +146,16 @@ final readonly class PermissionResolver
     /**
      * Tiers 1-3. Null means "no tier had an opinion" — fall through to RBAC.
      *
-     * @param list<AclEntry> $live  the candidate entries that have not expired
-     * @param list<Uuid>     $chain object id first, then ancestors
+     * @param list<AclEntry>    $live  the candidate entries that have not expired
+     * @param list<ResourceRef> $chain the object first, then ancestors
      */
     private function decideFromEntries(array $live, array $chain): ?PermissionDecision
     {
         // Tier by tier, most specific first: each ancestor in order, then class-level.
-        foreach ($chain as $depth => $resourceId) {
+        foreach ($chain as $depth => $ref) {
             $tierEntries = array_values(array_filter(
                 $live,
-                static fn (AclEntry $e): bool => $e->resourceId() instanceof Uuid && $e->resourceId()->equals($resourceId),
+                $ref->matches(...),
             ));
 
             $decision = $this->settle($tierEntries, 0 === $depth ? AclTier::Object : AclTier::Inherited);
@@ -201,9 +202,9 @@ final readonly class PermissionResolver
     }
 
     /**
-     * The object's id followed by its ancestors' ids, nearest first.
+     * The object followed by its ancestors, nearest first, each as its own (class, id).
      *
-     * @return list<Uuid>
+     * @return list<ResourceRef>
      */
     private function parentChain(object $resource): array
     {
@@ -227,7 +228,7 @@ final readonly class PermissionResolver
             }
             $seen[$key] = true;
 
-            $chain[] = $id;
+            $chain[] = new ResourceRef($this->classOf($current), $id);
 
             $current = $current instanceof AclParentAware ? $current->getAclParent() : null;
             ++$depth;

@@ -22,9 +22,8 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
  *
  * The test asks the configured auditor, for every audited entity and every mapped field, whether
  * it would record the field, so a new secret-bearing field on an audited entity that nobody added
- * to the list fails here too. (An end-to-end test of `user_audit` is not possible today: with the
- * history switched on, the library writes to `"user"_audit` and every User write fails. That is
- * ADR-0052's open point, and the reason the history stays off.)
+ * to the list fails here too. The end-to-end counterpart, which writes a `User` with the history
+ * switched on and reads `user_audit` back, is {@see EntityHistoryRecordsUserChangesTest}.
  */
 #[CoversClass(AuditorFactory::class)]
 final class EntityHistoryDoesNotCopySecretsTest extends KernelTestCase

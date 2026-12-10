@@ -64,15 +64,25 @@ final readonly class LoginController
         }
 
         /** @var TwoFactorChallenge $result */
+        return $this->pending($result);
+    }
+
+    /**
+     * The half-authenticated answer: the challenge, and no session.
+     */
+    private function pending(TwoFactorChallenge $result): JsonResponse
+    {
         $response = new JsonResponse(
             SessionResponse::pending($result->userId, $result->username),
         );
 
-        // Only the access cookie, scoped to the whole site like a normal access token so the
-        // verify endpoints receive it. No refresh cookie, no CSRF cookie: neither is needed
-        // before the second factor, and issuing them would create credentials that outlive
-        // the challenge.
+        // The access cookie, scoped to the whole site like a normal access token so the verify
+        // endpoints receive it, and a CSRF cookie to go with it: the browser attaches the access
+        // cookie to any request, so without the double-submit value a forged verify attempt
+        // could not be told from the page's own (ADR-0053). No refresh cookie: that would be a
+        // credential outliving the challenge. Both cookies expire with the challenge.
         $response->headers->setCookie($this->cookies->access($result->accessToken, $result->accessTtlSeconds));
+        $response->headers->setCookie($this->cookies->csrf($result->csrfToken, $result->accessTtlSeconds));
 
         return $response;
     }

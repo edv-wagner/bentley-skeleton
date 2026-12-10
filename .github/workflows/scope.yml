@@ -45,17 +45,22 @@ jobs:
 
           # Anything we cannot diff counts as code: a new branch, a force-push, an API error.
           if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] \
-             || ! files="$(gh api "repos/$REPO/compare/$base...$head" --jq '(.files // [])[].filename, (.files // [] | length)')"; then
+             || ! compare="$(gh api "repos/$REPO/compare/$base...$head")"; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "No usable diff, running everything."; exit 0
           fi
 
           # The compare API lists at most 300 files. At that size, do not guess.
-          count="$(printf '%s\n' "$files" | tail -n 1)"
+          count="$(printf '%s' "$compare" | jq '(.files // []) | length')"
           if [ "$count" -ge 300 ] || [ "$count" -eq 0 ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "$count files, running everything."; exit 0
           fi
 
-          code="$(printf '%s\n' "$files" | sed '$d' | grep -Ev '^docs/|\.md$' || true)"
+          # A rename is one entry: `filename` is the new path and `previous_filename` the old one.
+          # Both are classified, because moving application code into docs/ or to a *.md name
+          # removes it from the application, which is exactly the change the jobs must not skip.
+          files="$(printf '%s' "$compare" | jq -r '(.files // [])[] | .filename, (.previous_filename // empty)')"
+
+          code="$(printf '%s\n' "$files" | grep -Ev '^docs/|\.md$' || true)"
           if [ -n "$code" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
             echo "Code changed:"; printf '%s\n' "$code" | head -20

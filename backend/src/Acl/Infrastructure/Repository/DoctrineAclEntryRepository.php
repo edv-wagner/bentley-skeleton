@@ -21,26 +21,30 @@ final readonly class DoctrineAclEntryRepository implements AclEntryRepository
     public function findCandidates(
         SubjectSet $subjects,
         string $resourceClass,
-        array $resourceIds,
+        array $resourceChain,
         string $permissionName,
     ): array {
         $qb = $this->em->createQueryBuilder()
             ->select('e', 'p')
             ->from(AclEntry::class, 'e')
             ->join('e.permission', 'p')
-            ->where('e.resourceClass = :resourceClass')
-            ->andWhere('p.name = :permission')
-            ->setParameter('resourceClass', $resourceClass)
+            ->where('p.name = :permission')
             ->setParameter('permission', $permissionName);
 
-        // Class-level entries (resource_id IS NULL) are always in scope — they are the last
-        // tier of every check, whether or not a specific object was named.
-        if ([] === $resourceIds) {
-            $qb->andWhere('e.resourceId IS NULL');
-        } else {
-            $qb->andWhere('e.resourceId IN (:resourceIds) OR e.resourceId IS NULL')
-                ->setParameter('resourceIds', array_map(static fn (Uuid $id): string => $id->toRfc4122(), $resourceIds));
+        // Class-level entries (resource_id IS NULL) are always in scope, for the checked class
+        // only: they are the last tier of every check, whether or not a specific object was
+        // named. An ancestor's entry names the ancestor's own class, so each chain element is
+        // matched as a (class, id) pair of its own rather than under the child's class.
+        $scopes = ['(e.resourceClass = :resourceClass AND e.resourceId IS NULL)'];
+        $qb->setParameter('resourceClass', $resourceClass);
+
+        foreach ($resourceChain as $index => $ref) {
+            $scopes[] = \sprintf('(e.resourceClass = :rc%d AND e.resourceId = :ri%d)', $index, $index);
+            $qb->setParameter('rc'.$index, $ref->class);
+            $qb->setParameter('ri'.$index, $ref->id->toRfc4122());
         }
+
+        $qb->andWhere('('.implode(' OR ', $scopes).')');
 
         $this->constrainToSubjects($qb, $subjects);
 
