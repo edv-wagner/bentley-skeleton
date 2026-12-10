@@ -69,8 +69,8 @@ final class LastSuperAdminGuardTest extends KernelTestCase
         $first = $this->superAdminUser('first');
         $this->superAdminUser('second');
 
-        $this->guard->refuseRevokingRole($first->id(), $this->superAdmin);
-        $this->guard->refuseDeactivating($first->id());
+        $this->inTransaction(fn () => $this->guard->refuseRevokingRole($first->id(), $this->superAdmin));
+        $this->inTransaction(fn () => $this->guard->refuseDeactivating($first->id()));
 
         self::addToAssertionCount(1);
     }
@@ -90,7 +90,7 @@ final class LastSuperAdminGuardTest extends KernelTestCase
         $this->superAdminUser('only');
         $other = $this->user('ordinary');
 
-        $this->guard->refuseDeactivating($other->id());
+        $this->inTransaction(fn () => $this->guard->refuseDeactivating($other->id()));
 
         self::addToAssertionCount(1);
     }
@@ -99,8 +99,8 @@ final class LastSuperAdminGuardTest extends KernelTestCase
     {
         $nobody = $this->user('nobody');
 
-        $this->guard->refuseDeactivating($nobody->id());
-        $this->guard->refuseRevokingRole($nobody->id(), $this->superAdmin);
+        $this->inTransaction(fn () => $this->guard->refuseDeactivating($nobody->id()));
+        $this->inTransaction(fn () => $this->guard->refuseRevokingRole($nobody->id(), $this->superAdmin));
 
         self::addToAssertionCount(1);
     }
@@ -110,7 +110,7 @@ final class LastSuperAdminGuardTest extends KernelTestCase
         $only = $this->superAdminUser('both');
         $group = $this->groupCarryingSuperAdmin('admins', [$only]);
 
-        $this->guard->refuseRevokingRole($only->id(), $this->superAdmin);
+        $this->inTransaction(fn () => $this->guard->refuseRevokingRole($only->id(), $this->superAdmin));
 
         self::assertCount(1, $group->roles());
     }
@@ -128,7 +128,7 @@ final class LastSuperAdminGuardTest extends KernelTestCase
         $member = $this->superAdminUser('direct-and-group');
         $group = $this->groupCarryingSuperAdmin('admins', [$member]);
 
-        $this->guard->refuseLosingGroup($group, [$member->id()]);
+        $this->inTransaction(fn () => $this->guard->refuseLosingGroup($group, [$member->id()]));
 
         self::addToAssertionCount(1);
     }
@@ -140,7 +140,7 @@ final class LastSuperAdminGuardTest extends KernelTestCase
         $this->em->persist($group);
         $this->em->flush();
 
-        $this->guard->refuseLosingGroup($group, [$only->id()]);
+        $this->inTransaction(fn () => $this->guard->refuseLosingGroup($group, [$only->id()]));
 
         self::addToAssertionCount(1);
     }
@@ -151,11 +151,21 @@ final class LastSuperAdminGuardTest extends KernelTestCase
     private function expectLockoutRefusal(callable $act): void
     {
         try {
-            $act();
+            $this->inTransaction($act);
             self::fail('Expected the guard to refuse a change that leaves no active super administrator.');
         } catch (AclException $e) {
             self::assertSame(ProblemKind::Conflict, $e->kind());
         }
+    }
+
+    /**
+     * The guard holds its lock until the caller's transaction ends, so it only runs inside one.
+     *
+     * @param callable(): mixed $act
+     */
+    private function inTransaction(callable $act): void
+    {
+        $this->em->wrapInTransaction($act);
     }
 
     private function user(string $label): User

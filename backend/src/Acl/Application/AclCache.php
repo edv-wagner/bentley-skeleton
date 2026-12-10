@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Acl\Application;
 
+use App\Acl\Domain\PermissionDecision;
 use App\Shared\Application\AclVersionProvider;
+use App\Shared\Domain\Clock;
+use DateTimeImmutable;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Contracts\Cache\CacheInterface;
@@ -25,6 +28,11 @@ use Symfony\Contracts\Cache\ItemInterface;
  * recomputes) or the new one. There is no window in which a stale permission is served, and
  * no invalidation sweep to get wrong.
  *
+ * The version cannot see time. A decision made from an entry that expires in a minute would be
+ * served for the remaining four, so a time-boxed grant (or a time-boxed DENY) outlasted its time
+ * box by up to the TTL. Each decision therefore carries the instant its earliest live entry
+ * expires, and is cached no longer than that (ADR-0049).
+ *
  * Deliberately not cached: `explain()`. An explanation of a cached decision would describe
  * whenever the cache was filled, which is exactly the confusion it exists to clear up.
  */
@@ -36,12 +44,13 @@ final class AclCache
     public function __construct(
         private readonly CacheInterface&CacheItemPoolInterface $aclCache,
         private readonly AclVersionProvider $versions,
+        private readonly Clock $clock,
         private readonly int $ttlSeconds = 300,
     ) {
     }
 
     /**
-     * @param callable(): bool $compute
+     * @param callable(): PermissionDecision $compute
      */
     public function remember(Uuid $userId, string $permission, object|string|null $resource, callable $compute): bool
     {
@@ -52,9 +61,11 @@ final class AclCache
         }
 
         $value = $this->aclCache->get($key, function (ItemInterface $item) use ($compute): bool {
-            $item->expiresAfter($this->ttlSeconds);
+            $decision = $compute();
 
-            return $compute();
+            $this->limitLifetime($item, $decision->validUntil);
+
+            return $decision->granted;
         });
 
         return $this->memo[$key] = $value;
@@ -70,6 +81,28 @@ final class AclCache
     public function forgetRequestScope(): void
     {
         $this->memo = [];
+    }
+
+    /**
+     * The TTL, or the moment the decision stops being true, whichever comes first.
+     *
+     * An entry that expires within the TTL ends the lifetime exactly there; one that is already
+     * gone by the time this runs leaves nothing worth keeping, and a lifetime in the past stores
+     * nothing.
+     */
+    private function limitLifetime(ItemInterface $item, ?DateTimeImmutable $validUntil): void
+    {
+        $item->expiresAfter($this->ttlSeconds);
+
+        if (null === $validUntil) {
+            return;
+        }
+
+        $byTtl = $this->clock->now()->modify(\sprintf('+%d seconds', $this->ttlSeconds));
+
+        if ($validUntil < $byTtl) {
+            $item->expiresAt($validUntil);
+        }
     }
 
     private function objectKey(object $resource): string

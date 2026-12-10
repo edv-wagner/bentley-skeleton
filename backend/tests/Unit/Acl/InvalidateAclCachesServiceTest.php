@@ -8,6 +8,7 @@ use App\Acl\Application\AclCache;
 use App\Acl\Application\Service\InvalidateAclCachesService;
 use App\Acl\Domain\Role;
 use App\Acl\Domain\UserGroup;
+use App\Tests\Unit\Acl\Double\FixedClock;
 use App\Tests\Unit\Acl\Double\StubAclVersionProvider;
 use App\Tests\Unit\Acl\Double\StubSubjectRepository;
 use DateTimeImmutable;
@@ -35,7 +36,7 @@ final class InvalidateAclCachesServiceTest extends TestCase
         $this->service = new InvalidateAclCachesService(
             $this->versions,
             $this->subjects,
-            new AclCache(new ArrayAdapter(), $this->versions),
+            new AclCache(new ArrayAdapter(), $this->versions, new FixedClock()),
         );
     }
 

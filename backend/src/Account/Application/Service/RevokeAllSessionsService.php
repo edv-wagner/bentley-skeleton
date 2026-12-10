@@ -7,6 +7,7 @@ namespace App\Account\Application\Service;
 use App\Account\Domain\RefreshTokenRepository;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\Clock;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
@@ -24,6 +25,12 @@ use Symfony\Component\Uid\Uuid;
  * second with it, and a marker at "now" would let that token through. Rounding up refuses it,
  * at the price that a token issued in the remainder of this second is refused too: a person
  * signing in again within the same second of being signed out is not a case worth a hole.
+ *
+ * The account row is locked for the whole of it. Revoking is a bulk UPDATE over the refresh rows
+ * that exist when it runs, so a rotation or a login that inserts its row afterwards would
+ * otherwise keep a session the owner just ended. Everything that opens or renews a session takes
+ * the same lock (ADR-0049), so each is entirely before this or entirely after it, and the ones
+ * that come after find the revocation already committed.
  */
 final readonly class RevokeAllSessionsService
 {
@@ -47,24 +54,28 @@ final readonly class RevokeAllSessionsService
      */
     public function __invoke(Uuid $userId, ?Uuid $actorId = null, bool $endAccessTokens = true): int
     {
-        $now = $this->clock->now();
+        return Atomically::run($this->em, function () use ($userId, $actorId, $endAccessTokens): int {
+            $now = $this->clock->now();
 
-        if ($endAccessTokens) {
-            $this->users->findById($userId)?->refuseTokensIssuedBefore($now->modify('+1 second'));
-        }
+            $user = $this->users->lockById($userId);
 
-        $revoked = $this->tokens->revokeAllForUser($userId, $now);
-        $this->em->flush();
+            if ($endAccessTokens) {
+                $user?->refuseTokensIssuedBefore($now->modify('+1 second'));
+            }
 
-        // The actor is whoever pressed the button, and the request context the audit trail
-        // attaches is theirs: recording the owner as the actor of an administrator's action
-        // would file the administrator's address and user agent under the owner, and hand
-        // both to them in their own data export.
-        $this->audit->record(SecurityEventType::AllSessionsRevoked, $actorId ?? $userId, [
-            'subjectId' => $userId->toRfc4122(),
-            'tokensRevoked' => $revoked,
-        ]);
+            $revoked = $this->tokens->revokeAllForUser($userId, $now);
+            $this->em->flush();
 
-        return $revoked;
+            // The actor is whoever pressed the button, and the request context the audit trail
+            // attaches is theirs: recording the owner as the actor of an administrator's action
+            // would file the administrator's address and user agent under the owner, and hand
+            // both to them in their own data export.
+            $this->audit->record(SecurityEventType::AllSessionsRevoked, $actorId ?? $userId, [
+                'subjectId' => $userId->toRfc4122(),
+                'tokensRevoked' => $revoked,
+            ]);
+
+            return $revoked;
+        });
     }
 }

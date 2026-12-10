@@ -10,6 +10,8 @@ use App\Acl\Domain\Role;
 use App\Acl\Domain\RoleRepository;
 use App\Acl\Domain\SubjectRepository;
 use App\Acl\Domain\UserGroup;
+use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -28,13 +30,25 @@ use Symfony\Component\Uid\Uuid;
  *
  * An installation that already has no active super administrator is not blocked from further
  * changes: the guard prevents the loss, it does not make a broken state permanent.
+ *
+ * A pre-check on its own is a race: two administrators each removing a different one of the last
+ * two super administrators both read "one will remain", and both write. Every method therefore
+ * takes a transaction-scoped advisory lock before it reads, and the lock is held until the
+ * CALLER's transaction ends, which is why the caller must run the guard and the change it guards
+ * in one transaction (ADR-0049). The second request waits at the lock, then reads the state the
+ * first one committed. A method called outside a transaction refuses to run rather than hold a
+ * lock that would be released before the change was made.
  */
 final readonly class LastSuperAdminGuardService
 {
+    /** The advisory lock every check-and-change of the super administrators takes. */
+    public const string LOCK_NAME = 'bentley.last-super-administrator';
+
     public function __construct(
         private RoleRepository $roles,
         private SubjectRepository $subjects,
         private AccountFacade $accounts,
+        private EntityManagerInterface $em,
     ) {
     }
 
@@ -43,6 +57,7 @@ final readonly class LastSuperAdminGuardService
      */
     public function refuseDeactivating(Uuid $userId): void
     {
+        $this->serialise();
         $this->refuseIfNoneRemain([$userId]);
     }
 
@@ -51,7 +66,14 @@ final readonly class LastSuperAdminGuardService
      */
     public function refuseRevokingRole(Uuid $userId, Role $role): void
     {
-        if (Role::SUPER_ADMIN !== $role->name() || !$this->holdsDirectly($userId)) {
+        // Any other role is nobody's concern here, and not worth serialising every grant for.
+        if (Role::SUPER_ADMIN !== $role->name()) {
+            return;
+        }
+
+        $this->serialise();
+
+        if (!$this->holdsDirectly($userId)) {
             return;
         }
 
@@ -70,6 +92,8 @@ final readonly class LastSuperAdminGuardService
      */
     public function refuseLosingGroup(UserGroup $group, array $members): void
     {
+        $this->serialise();
+
         if (!$this->carriesSuperAdmin($group)) {
             return;
         }
@@ -80,6 +104,21 @@ final readonly class LastSuperAdminGuardService
         ));
 
         $this->refuseIfNoneRemain($losing);
+    }
+
+    /**
+     * Waits for any other check-and-change of the super administrators to finish, then holds the
+     * lock until this transaction ends.
+     */
+    private function serialise(): void
+    {
+        $connection = $this->em->getConnection();
+
+        if (!$connection->isTransactionActive()) {
+            throw new LogicException('The last-super-administrator check must run in the same transaction as the change it guards.');
+        }
+
+        $connection->fetchOne('SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))', ['name' => self::LOCK_NAME]);
     }
 
     /**

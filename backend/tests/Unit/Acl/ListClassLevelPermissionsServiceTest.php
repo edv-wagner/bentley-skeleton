@@ -46,7 +46,7 @@ final class ListClassLevelPermissionsServiceTest extends TestCase
             $this->roles,
             $this->subjects,
             $this->clock,
-            new AclCache(new ArrayAdapter(), new StubAclVersionProvider()),
+            new AclCache(new ArrayAdapter(), new StubAclVersionProvider(), $this->clock),
         );
 
         $this->list = new ListClassLevelPermissionsService($resolver, $this->subjects, $this->entries);

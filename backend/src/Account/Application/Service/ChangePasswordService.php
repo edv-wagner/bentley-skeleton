@@ -11,6 +11,7 @@ use App\Account\Domain\RefreshTokenRepository;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\Clock;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
@@ -33,6 +34,9 @@ use Symfony\Component\Uid\Uuid;
  * The revocation marker is this second, not the next one: the session issued here is minted in
  * the same second and must be accepted. The cost is that another session's access token minted
  * in this very second survives until it expires; its refresh token does not.
+ *
+ * The account row is locked throughout, so a sign-in that verified the old password cannot open
+ * a session between the change and the revocation (ADR-0049).
  */
 final readonly class ChangePasswordService
 {
@@ -59,30 +63,32 @@ final readonly class ChangePasswordService
         ?string $ipAddress,
         ?string $userAgent,
     ): IssuedSession {
-        $user = $this->users->findById($userId);
+        return Atomically::run($this->em, function () use ($userId, $currentPassword, $newPassword, $amr, $ipAddress, $userAgent): IssuedSession {
+            $user = $this->users->lockById($userId);
 
-        if (!$user instanceof User) {
-            // A valid session whose user has since been erased: there is nothing to change.
-            throw AccountException::invalidToken();
-        }
+            if (!$user instanceof User) {
+                // A valid session whose user has since been erased: there is nothing to change.
+                throw AccountException::invalidToken();
+            }
 
-        if (!$this->hasher->verify($user->passwordHash(), $currentPassword)) {
-            throw AccountException::invalidCredentials();
-        }
+            if (!$this->hasher->verify($user->passwordHash(), $currentPassword)) {
+                throw AccountException::invalidCredentials();
+            }
 
-        ($this->assertAcceptable)($newPassword, $user->username());
+            ($this->assertAcceptable)($newPassword, $user->username());
 
-        $now = $this->clock->now();
+            $now = $this->clock->now();
 
-        $user->changePassword($this->hasher->hash($newPassword), $now);
-        $user->refuseTokensIssuedBefore($now);
-        $revoked = $this->refreshTokens->revokeAllForUser($user->id(), $now);
-        $this->em->flush();
+            $user->changePassword($this->hasher->hash($newPassword), $now);
+            $user->refuseTokensIssuedBefore($now);
+            $revoked = $this->refreshTokens->revokeAllForUser($user->id(), $now);
+            $this->em->flush();
 
-        $session = ($this->completeSession)($user, $amr, $ipAddress, $userAgent);
+            $session = ($this->completeSession)($user, $amr, $ipAddress, $userAgent);
 
-        $this->audit->record(SecurityEventType::PasswordChanged, $user->id(), ['sessionsRevoked' => $revoked]);
+            $this->audit->record(SecurityEventType::PasswordChanged, $user->id(), ['sessionsRevoked' => $revoked]);
 
-        return $session;
+            return $session;
+        });
     }
 }

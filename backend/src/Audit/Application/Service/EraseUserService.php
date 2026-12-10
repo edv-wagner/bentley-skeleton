@@ -7,6 +7,8 @@ namespace App\Audit\Application\Service;
 use App\Account\Application\AccountFacade;
 use App\Acl\Application\AclFacade;
 use App\Audit\Domain\EraseRefused;
+use App\Shared\Application\Atomically;
+use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -30,6 +32,7 @@ final readonly class EraseUserService
         private ErasePersonalDataService $erase,
         private AccountFacade $accounts,
         private AclFacade $acl,
+        private EntityManagerInterface $em,
     ) {
     }
 
@@ -37,6 +40,16 @@ final readonly class EraseUserService
      * @return array{erased: bool, sessionsRevoked: int}
      */
     public function __invoke(Uuid $userId, Uuid $erasedBy): array
+    {
+        // One transaction: the last-super-administrator check holds a lock until it ends, so the
+        // check and the erasure it permits cannot interleave with another one (ADR-0049).
+        return Atomically::run($this->em, fn (): array => $this->erasure($userId, $erasedBy));
+    }
+
+    /**
+     * @return array{erased: bool, sessionsRevoked: int}
+     */
+    private function erasure(Uuid $userId, Uuid $erasedBy): array
     {
         if ($userId->equals($erasedBy)) {
             throw EraseRefused::ownAccount();

@@ -9,6 +9,7 @@ use App\Account\Domain\MfaRecoveryCodeRepository;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
@@ -20,6 +21,9 @@ use Symfony\Component\Uid\Uuid;
  * user's choice, not a relaxation of policy. If the admin still requires MFA, the user must
  * re-enroll. Sessions that authenticated with this factor are revoked, so a stolen token does
  * not keep its `amr: ['totp']` claim for the refresh token's lifetime.
+ *
+ * The account row is locked while the factor and its codes are removed, so a recovery code that
+ * is in flight cannot open a session behind the removal (ADR-0049).
  */
 final readonly class DisableTwoFactorService
 {
@@ -34,24 +38,26 @@ final readonly class DisableTwoFactorService
 
     public function __invoke(Uuid $userId): void
     {
-        $user = $this->users->findById($userId);
+        Atomically::run($this->em, function () use ($userId): void {
+            $user = $this->users->lockById($userId);
 
-        if (!$user instanceof User) {
-            throw AccountException::invalidToken();
-        }
+            if (!$user instanceof User) {
+                throw AccountException::invalidToken();
+            }
 
-        // Nothing to disable if neither a live nor a provisional secret exists. A provisional
-        // secret alone can be cancelled here, which clears an abandoned enrollment.
-        if (!$user->hasEnrolledTotp() && null === $user->totpSecretEncryptedProvisional()) {
-            throw AccountException::noEnrolledTotp();
-        }
+            // Nothing to disable if neither a live nor a provisional secret exists. A provisional
+            // secret alone can be cancelled here, which clears an abandoned enrollment.
+            if (!$user->hasEnrolledTotp() && null === $user->totpSecretEncryptedProvisional()) {
+                throw AccountException::noEnrolledTotp();
+            }
 
-        $user->clearTotpSecret();
-        $this->recoveryCodes->deleteAllForUser($user->id());
-        $this->em->flush();
+            $user->clearTotpSecret();
+            $this->recoveryCodes->deleteAllForUser($user->id());
+            $this->em->flush();
 
-        ($this->revokeAllSessions)($user->id(), endAccessTokens: false);
+            ($this->revokeAllSessions)($user->id(), endAccessTokens: false);
 
-        $this->audit->record(SecurityEventType::MfaDisabled, $user->id());
+            $this->audit->record(SecurityEventType::MfaDisabled, $user->id());
+        });
     }
 }

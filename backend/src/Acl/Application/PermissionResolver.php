@@ -14,6 +14,7 @@ use App\Acl\Domain\SubjectRepository;
 use App\Acl\Domain\SubjectSet;
 use App\Shared\Domain\AclParentAware;
 use App\Shared\Domain\Clock;
+use DateTimeImmutable;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -65,7 +66,7 @@ final readonly class PermissionResolver
             $userId,
             $permission,
             $resource,
-            fn (): bool => $this->decide($userId, $permission, $resource)->granted,
+            fn (): PermissionDecision => $this->decide($userId, $permission, $resource),
         );
     }
 
@@ -99,35 +100,13 @@ final readonly class PermissionResolver
             default => $this->classOf($resource),
         };
 
+        if (null === $resourceClass) {
+            return $this->rbacFallback($subjects, $permission);
+        }
+
         $chain = \is_object($resource) ? $this->parentChain($resource) : [];
 
-        if (null !== $resourceClass) {
-            $decision = $this->decideFromEntries($subjects, $resourceClass, $chain, $permission);
-
-            if ($decision instanceof PermissionDecision) {
-                return $decision;
-            }
-        }
-
-        return $this->rbacFallback($subjects, $permission);
-    }
-
-    /**
-     * Tiers 1-3. Null means "no tier had an opinion" — fall through to RBAC.
-     *
-     * @param list<Uuid> $chain object id first, then ancestors
-     */
-    private function decideFromEntries(
-        SubjectSet $subjects,
-        string $resourceClass,
-        array $chain,
-        string $permission,
-    ): ?PermissionDecision {
         $candidates = $this->entries->findCandidates($subjects, $resourceClass, $chain, $permission);
-
-        if ([] === $candidates) {
-            return null;
-        }
 
         $now = $this->clock->now();
 
@@ -138,6 +117,39 @@ final readonly class PermissionResolver
             static fn (AclEntry $entry): bool => $entry->isEffectiveAt($now),
         ));
 
+        $decision = $this->decideFromEntries($live, $chain) ?? $this->rbacFallback($subjects, $permission);
+
+        // Whatever the live entries said, or failed to say, the answer holds only while they all
+        // do: when the earliest of them lapses it can change with no write to invalidate it.
+        return $decision->withValidUntil($this->earliestExpiry($live));
+    }
+
+    /**
+     * @param list<AclEntry> $live
+     */
+    private function earliestExpiry(array $live): ?DateTimeImmutable
+    {
+        $earliest = null;
+
+        foreach ($live as $entry) {
+            $expiresAt = $entry->expiresAt();
+
+            if ($expiresAt instanceof DateTimeImmutable && (null === $earliest || $expiresAt < $earliest)) {
+                $earliest = $expiresAt;
+            }
+        }
+
+        return $earliest;
+    }
+
+    /**
+     * Tiers 1-3. Null means "no tier had an opinion" — fall through to RBAC.
+     *
+     * @param list<AclEntry> $live  the candidate entries that have not expired
+     * @param list<Uuid>     $chain object id first, then ancestors
+     */
+    private function decideFromEntries(array $live, array $chain): ?PermissionDecision
+    {
         // Tier by tier, most specific first: each ancestor in order, then class-level.
         foreach ($chain as $depth => $resourceId) {
             $tierEntries = array_values(array_filter(

@@ -9,6 +9,7 @@ use App\Account\Domain\AccountException;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\SecretEncryptor;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
@@ -21,6 +22,9 @@ use Symfony\Component\Uid\Uuid;
  * codes is minted. The plaintext recovery codes are returned once; only their hashes are kept.
  * Every session that authenticated before this factor existed is then revoked — they carry no
  * `amr` and would never be challenged, so they must re-login to pick up the new factor.
+ *
+ * The confirming code is spent: its time step is recorded like a login's, so the same code
+ * cannot then complete one (RFC 6238 section 5.2, ADR-0049).
  */
 final readonly class ConfirmTwoFactorService
 {
@@ -40,22 +44,42 @@ final readonly class ConfirmTwoFactorService
      */
     public function __invoke(Uuid $userId, string $code): array
     {
-        $user = $this->users->findById($userId);
+        // A refusal is returned out of the transaction and thrown here: thrown inside, it would
+        // roll back the audit event that records the failed attempt.
+        $outcome = Atomically::run($this->em, fn (): array|AccountException => $this->attempt($userId, $code));
+
+        if ($outcome instanceof AccountException) {
+            throw $outcome;
+        }
+
+        return $outcome;
+    }
+
+    /**
+     * @return list<string>|AccountException
+     */
+    private function attempt(Uuid $userId, string $code): array|AccountException
+    {
+        // Locked so that a reset or a second enrolment cannot interleave with this one.
+        $user = $this->users->lockById($userId);
 
         if (!$user instanceof User) {
-            throw AccountException::invalidToken();
+            return AccountException::invalidToken();
         }
 
         $provisional = $user->totpSecretEncryptedProvisional();
 
         if (null === $provisional || '' === $provisional) {
-            throw AccountException::noTotpEnrollmentInProgress();
+            return AccountException::noTotpEnrollmentInProgress();
         }
 
-        if (!$this->totp->verify($this->encryptor->decrypt($provisional), $code)) {
+        $step = $this->totp->verify($this->encryptor->decrypt($provisional), $code);
+
+        // The confirming code is spent like any other: the same code must not then complete a login.
+        if (null === $step || !$this->users->advanceTotpTimestep($user->id(), $step)) {
             $this->audit->record(SecurityEventType::MfaChallengeFailed, $user->id());
 
-            throw AccountException::invalidTwoFactorCode();
+            return AccountException::invalidTwoFactorCode();
         }
 
         $user->confirmTotpEnrollment();

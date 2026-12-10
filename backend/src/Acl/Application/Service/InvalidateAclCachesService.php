@@ -53,15 +53,20 @@ final readonly class InvalidateAclCachesService
     /**
      * A group's members, because a group grant is held by everyone in it.
      *
-     * Read the membership before the caller removes anyone: a user dropped from the group in
-     * the same transaction still holds cached decisions granted through it.
+     * For a change to the group that leaves it in place. A caller that DELETES the group reads the
+     * members first and calls {@see self::forUsers()} once the delete has committed.
      */
     public function forGroup(UserGroup $group): void
     {
         $this->forUsers($this->subjects->memberIdsOf($group));
     }
 
-    /** Direct holders of the role plus members of every group carrying it. */
+    /**
+     * Direct holders of the role plus members of every group carrying it.
+     *
+     * For a change to the role that leaves it in place; deleting it is {@see self::forUsers()}
+     * after the holders were read.
+     */
     public function forRole(Role $role): void
     {
         $this->forUsers($this->subjects->userIdsWithRole($role));

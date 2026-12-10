@@ -9,6 +9,9 @@ use App\Acl\Domain\PermissionCatalog;
 use App\Tests\Functional\ApiTestCase;
 use OTPHP\TOTP;
 use Symfony\Component\BrowserKit\Cookie;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 
 /**
  * An access token minted before a revocation stops working on the very next request (ADR-0048).
@@ -24,6 +27,8 @@ use Symfony\Component\BrowserKit\Cookie;
  */
 final class TokenRevocationTakesEffectImmediatelyTest extends ApiTestCase
 {
+    use ClockSensitiveTrait;
+
     private const string NEW_PASSWORD = 'a-completely-different-passphrase-77';
 
     public function testASuspendedUsersAccessTokenStopsWorking(): void
@@ -158,6 +163,8 @@ final class TokenRevocationTakesEffectImmediatelyTest extends ApiTestCase
         $this->json('POST', $this->adminUrl($target, 'password'), [], $this->csrfHeader());
         self::assertResponseIsSuccessful();
 
+        // A step after enrolment: the revoked challenge is the only thing that may refuse this code.
+        $this->nextTimeStep();
         $this->replay($challenge, 'POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)]);
 
         self::assertResponseStatusCodeSame(401, 'a challenge issued before the reset must not become a session');
@@ -226,11 +233,39 @@ final class TokenRevocationTakesEffectImmediatelyTest extends ApiTestCase
         return $this->createDelegate('revoker', PermissionCatalog::USER_UPDATE);
     }
 
+    /**
+     * The authenticator app's code for the current instant of the TOTP clock.
+     *
+     * That clock is the framework clock, which a test can freeze and move without touching the
+     * application's own clock (which stamps the JWT `iat` the JWT library checks against real
+     * time). Frozen, the code cannot roll over to the next step in the middle of a test.
+     */
     private function totpCode(string $secret): string
     {
         \assert('' !== $secret);
 
-        return TOTP::createFromSecret($secret)->now();
+        return TOTP::createFromSecret($secret, $this->totpClock())->now();
+    }
+
+    /**
+     * Move to the next 30-second step. A code that was accepted is never accepted again (RFC 6238
+     * section 5.2), so a test that performs a second successful check must be a step later.
+     */
+    private function nextTimeStep(): void
+    {
+        $this->totpClock()->sleep(30);
+    }
+
+    private function totpClock(): MockClock
+    {
+        if (!Clock::get() instanceof MockClock) {
+            self::mockTime();
+        }
+
+        $clock = Clock::get();
+        \assert($clock instanceof MockClock);
+
+        return $clock;
     }
 
     /**

@@ -9,6 +9,7 @@ use App\Acl\Domain\Role;
 use App\Acl\Domain\RoleRepository;
 use App\Acl\Domain\SubjectRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
@@ -40,27 +41,31 @@ final readonly class RevokeRoleService
 
     public function __invoke(Uuid $userId, string $roleName, Uuid $revokedBy): Role
     {
-        $role = $this->roles->findByName($roleName);
+        // One transaction: the last-super-administrator check holds a lock until it ends, so the
+        // check and the revocation it permits cannot interleave with another one (ADR-0049).
+        return Atomically::run($this->em, function () use ($userId, $roleName, $revokedBy): Role {
+            $role = $this->roles->findByName($roleName);
 
-        if (!$role instanceof Role) {
-            throw AclException::noSuchRole($roleName);
-        }
+            if (!$role instanceof Role) {
+                throw AclException::noSuchRole($roleName);
+            }
 
-        $this->ceiling->refuseRole($role, $revokedBy);
-        $this->lastSuperAdmin->refuseRevokingRole($userId, $role);
+            $this->ceiling->refuseRole($role, $revokedBy);
+            $this->lastSuperAdmin->refuseRevokingRole($userId, $role);
 
-        // Idempotent: revoking a role the user never held is not an error, it is a request for
-        // a state that already holds.
-        $this->subjects->revokeRole($userId, $role);
-        $this->em->flush();
+            // Idempotent: revoking a role the user never held is not an error, it is a request for
+            // a state that already holds.
+            $this->subjects->revokeRole($userId, $role);
+            $this->em->flush();
 
-        $this->invalidate->forUsers([$userId]);
+            $this->invalidate->forUsers([$userId]);
 
-        $this->audit->record(SecurityEventType::RoleRevoked, $revokedBy, [
-            'subjectId' => $userId->toRfc4122(),
-            'role' => $role->name(),
-        ]);
+            $this->audit->record(SecurityEventType::RoleRevoked, $revokedBy, [
+                'subjectId' => $userId->toRfc4122(),
+                'role' => $role->name(),
+            ]);
 
-        return $role;
+            return $role;
+        });
     }
 }

@@ -9,6 +9,7 @@ use App\Account\Domain\AccountException;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\Clock;
 use App\Shared\Domain\SecurityEventType;
 use DateTimeImmutable;
@@ -104,7 +105,9 @@ final readonly class AuthenticateUserService
      */
     private function registerFailure(User $user, DateTimeImmutable $now): void
     {
-        $failures = $user->failedLoginCount() + 1;
+        // The count comes back from the increment, so it is the true number of failures even when
+        // several requests fail at once; the lock is computed from it, not from a copy read before.
+        $failures = $this->users->recordFailedLogin($user->id());
         $lockedUntil = null;
 
         if ($failures >= self::LOCK_THRESHOLD) {
@@ -113,10 +116,11 @@ final readonly class AuthenticateUserService
                 self::MAX_LOCK_SECONDS,
             );
             $lockedUntil = $now->modify(\sprintf('+%d seconds', $seconds));
+            $this->users->lockUntil($user->id(), $lockedUntil);
         }
 
-        $user->recordFailedLogin($lockedUntil ?? $now->modify('-1 second'));
-        $this->em->flush();
+        // The columns were written behind the entity's back; bring its copy in line.
+        $this->em->refresh($user);
 
         $this->audit->record(SecurityEventType::LoginFailed, $user->id(), [
             'reason' => 'bad_password',
@@ -133,14 +137,28 @@ final readonly class AuthenticateUserService
 
     private function onSuccess(User $user, string $plainPassword): void
     {
-        $user->recordSuccessfulLogin();
+        $verifiedHash = $user->passwordHash();
 
-        // The only moment the plaintext is in memory, so the only chance to upgrade a hash
-        // written under weaker parameters without involving the user.
-        if ($this->hasher->needsRehash($user->passwordHash())) {
-            $user->changePassword($this->hasher->hash($plainPassword), $user->passwordChangedAt());
-        }
+        Atomically::run($this->em, function () use ($user, $plainPassword, $verifiedHash): void {
+            // Locked and re-read: this runs after the slow verification, and an administrator's
+            // reset may have replaced the hash since. The password that was verified is then no
+            // longer the account's, so the attempt fails, and the old password's upgraded hash is
+            // not written over the reset's.
+            $current = $this->users->lockById($user->id());
 
-        $this->em->flush();
+            if (!$current instanceof User || $current->passwordHash() !== $verifiedHash) {
+                throw AccountException::invalidCredentials();
+            }
+
+            $current->recordSuccessfulLogin();
+
+            // The only moment the plaintext is in memory, so the only chance to upgrade a hash
+            // written under weaker parameters without involving the user.
+            if ($this->hasher->needsRehash($current->passwordHash())) {
+                $current->changePassword($this->hasher->hash($plainPassword), $current->passwordChangedAt());
+            }
+
+            $this->em->flush();
+        });
     }
 }

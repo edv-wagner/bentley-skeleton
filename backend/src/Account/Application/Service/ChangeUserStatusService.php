@@ -9,6 +9,7 @@ use App\Account\Domain\User;
 use App\Account\Domain\UserStatus;
 use App\Acl\Application\AclFacade;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
@@ -40,6 +41,13 @@ final readonly class ChangeUserStatusService
     }
 
     public function __invoke(Uuid $userId, UserStatus $status, Uuid $changedBy): User
+    {
+        // One transaction: the last-super-administrator check holds a lock until it ends, so the
+        // check and the suspension it permits cannot interleave with another one (ADR-0049).
+        return Atomically::run($this->em, fn (): User => $this->change($userId, $status, $changedBy));
+    }
+
+    private function change(Uuid $userId, UserStatus $status, Uuid $changedBy): User
     {
         $user = ($this->loadUser)($userId, $changedBy, 'user.update');
 

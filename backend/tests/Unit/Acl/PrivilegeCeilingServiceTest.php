@@ -48,7 +48,7 @@ final class PrivilegeCeilingServiceTest extends TestCase
             $this->roles,
             $this->subjects,
             $this->clock,
-            new AclCache(new ArrayAdapter(), new StubAclVersionProvider()),
+            new AclCache(new ArrayAdapter(), new StubAclVersionProvider(), $this->clock),
         );
 
         $this->ceiling = new PrivilegeCeilingService(

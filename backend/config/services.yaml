@@ -140,6 +140,10 @@ services:
     App\Account\Infrastructure\Security\OtpTotp:
         arguments:
             $issuer: '%app.name%'
+            # The framework clock rather than the application's Clock port: the application clock
+            # also stamps JWT `iat` claims, which the JWT library checks against the real time, so
+            # it cannot be moved in a test. This one can, and moves nothing else.
+            $clock: '@clock'
 
     App\Api\Listener\SecurityHeadersSubscriber:
         arguments:
@@ -291,6 +295,16 @@ when@test:
         App\Shared\Infrastructure\SystemClock: { public: true }
         App\Acl\Application\Service\EnsureBaselineRolesService: { public: true }
         App\Account\Application\Service\CompleteSessionService: { public: true }
+        App\Account\Application\Service\RotateRefreshTokenService: { public: true }
+        App\Account\Application\Service\UseTwoFactorRecoveryService: { public: true }
+        App\Account\Application\Service\AuthenticateUserService: { public: true }
+        App\Account\Application\Service\SignInService: { public: true }
+        App\Account\Application\Service\VerifyTwoFactorService: { public: true }
+        App\Acl\Application\Service\DeleteGroupService: { public: true }
+        App\Acl\Application\Service\DeleteRoleService: { public: true }
+        App\Acl\Application\Service\RevokeRoleService: { public: true }
+        App\Account\Application\Service\ChangeUserStatusService: { public: true }
+        App\Acl\Application\AclCache: { public: true }
         App\Acl\Application\Service\SyncPermissionsService: { public: true }
         # Reached from a console command only, so nothing injects it and Symfony would
         # otherwise remove it from the test container before the test can fetch it.
@@ -298,6 +312,12 @@ when@test:
         App\Shared\Application\AclVersionProvider: '@App\Account\Infrastructure\UserAclVersionProvider'
         App\Account\Infrastructure\UserAclVersionProvider: { public: true }
         Symfony\Component\PasswordHasher\Hasher\PasswordHasherFactoryInterface: '@security.password_hasher_factory'
+
+        # Lets a test hold one request in the gap between another's read and write, deterministically
+        # (tests/Support/RaceWindow.php). It only observes statements; it changes none.
+        App\Tests\Support\RaceWindowMiddleware:
+            autowire: false
+            tags: ['doctrine.middleware']
 
         # The same tagged iterator app:docs:generate receives. Fetching the generators
         # individually would test four classes; fetching the collection also tests that each

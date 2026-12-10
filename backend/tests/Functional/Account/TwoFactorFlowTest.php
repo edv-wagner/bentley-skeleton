@@ -10,6 +10,9 @@ use App\Shared\Infrastructure\Security\SodiumSecretBox;
 use App\Tests\Functional\ApiTestCase;
 use OTPHP\TOTP;
 use ReflectionProperty;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 
 /**
  * The TOTP second-factor flow, through the real kernel (ADR-0026).
@@ -21,6 +24,8 @@ use ReflectionProperty;
  */
 final class TwoFactorFlowTest extends ApiTestCase
 {
+    use ClockSensitiveTrait;
+
     private const string ADMIN_ROLE = 'ROLE_TEST_MFA_ADMIN';
 
     public function testEnrolProvisionalSecretThenConfirmWithAValidCode(): void
@@ -95,6 +100,8 @@ final class TwoFactorFlowTest extends ApiTestCase
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
+        // Enrolment spent this step's code; the verification is a step later.
+        $this->nextTimeStep();
         $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)]);
         self::assertResponseIsSuccessful();
 
@@ -110,6 +117,51 @@ final class TwoFactorFlowTest extends ApiTestCase
         // And the caller can now reach an ordinary authenticated endpoint.
         $this->json('GET', '/api/v1/auth/me');
         self::assertResponseIsSuccessful();
+    }
+
+    /**
+     * RFC 6238 section 5.2: a code that was accepted must not be accepted again. Anyone who saw it
+     * (a shoulder, a proxy log, a phishing page that relays it) otherwise has the rest of its
+     * validity window to complete the second factor themselves.
+     */
+    public function testACodeThatCompletedALoginCannotCompleteAnother(): void
+    {
+        $user = $this->createUser('replayed');
+        ['secret' => $secret] = $this->enrolAndConfirm($user);
+        $this->logOut();
+        $this->nextTimeStep();
+        $code = $this->totpCode($secret);
+
+        $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $code]);
+        self::assertResponseIsSuccessful('Precondition: the code is valid the first time.');
+
+        $this->logOut();
+        $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
+        self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
+
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $code]);
+        self::assertResponseStatusCodeSame(401, 'an accepted TOTP code was accepted a second time');
+        self::assertSame('The authentication code is incorrect or has expired.', $this->responseJson()['detail'] ?? null);
+    }
+
+    /**
+     * Confirming enrolment spends the code like any other check. The recovery codes it hands
+     * back are not the only thing the confirmation request carries.
+     */
+    public function testTheCodeThatConfirmedEnrolmentCannotCompleteALogin(): void
+    {
+        $user = $this->createUser('confirmed');
+        ['secret' => $secret] = $this->enrolAndConfirm($user);
+        $this->logOut();
+
+        $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
+        self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
+
+        // The same instant, so the same code that enrolment has just consumed.
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)]);
+
+        self::assertResponseStatusCodeSame(401, 'the code that confirmed enrolment completed a login');
     }
 
     public function testVerifyWithAWrongCodeIsRefusedWithAProblemDetail(): void
@@ -301,11 +353,39 @@ final class TwoFactorFlowTest extends ApiTestCase
         return ['secret' => $secret, 'recoveryCodes' => (array) ($this->responseJson()['recoveryCodes'] ?? [])];
     }
 
+    /**
+     * The authenticator app's code for the current instant of the TOTP clock.
+     *
+     * That clock is the framework clock, which a test can freeze and move without touching the
+     * application's own clock (which stamps the JWT `iat` the JWT library checks against real
+     * time). Frozen, the code cannot roll over to the next step in the middle of a test.
+     */
     private function totpCode(string $secret): string
     {
         \assert('' !== $secret);
 
-        return TOTP::createFromSecret($secret)->now();
+        return TOTP::createFromSecret($secret, $this->totpClock())->now();
+    }
+
+    /**
+     * Move to the next 30-second step. A code that was accepted is never accepted again (RFC 6238
+     * section 5.2), so a test that performs a second successful check must be a step later.
+     */
+    private function nextTimeStep(): void
+    {
+        $this->totpClock()->sleep(30);
+    }
+
+    private function totpClock(): MockClock
+    {
+        if (!Clock::get() instanceof MockClock) {
+            self::mockTime();
+        }
+
+        $clock = Clock::get();
+        \assert($clock instanceof MockClock);
+
+        return $clock;
     }
 
     private function admin(): User

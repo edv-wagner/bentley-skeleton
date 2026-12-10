@@ -33,30 +33,6 @@ final class UserTest extends TestCase
         self::assertTrue($user->status()->canAuthenticate());
     }
 
-    public function testLockoutIsTimeBoundedNotPermanent(): void
-    {
-        $user = $this->user();
-        $until = $this->now()->modify('+5 minutes');
-        $user->recordFailedLogin($until);
-
-        self::assertTrue($user->isLockedAt($this->now()));
-        self::assertFalse($user->isLockedAt($until->modify('+1 second')));
-    }
-
-    public function testASuccessfulLoginClearsTheLockout(): void
-    {
-        $user = $this->user();
-        $user->recordFailedLogin($this->now()->modify('+1 hour'));
-        $user->recordFailedLogin($this->now()->modify('+2 hours'));
-
-        self::assertSame(2, $user->failedLoginCount());
-
-        $user->recordSuccessfulLogin();
-
-        self::assertSame(0, $user->failedLoginCount());
-        self::assertFalse($user->isLockedAt($this->now()));
-    }
-
     public function testChangingThePasswordRecordsWhen(): void
     {
         $user = $this->user();

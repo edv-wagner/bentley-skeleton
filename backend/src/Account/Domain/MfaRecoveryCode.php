@@ -48,9 +48,4 @@ class MfaRecoveryCode
     {
         return $this->usedAt instanceof DateTimeImmutable;
     }
-
-    public function markUsed(DateTimeImmutable $now): void
-    {
-        $this->usedAt ??= $now;
-    }
 }

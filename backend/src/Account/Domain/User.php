@@ -83,6 +83,17 @@ class User
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
     private ?DateTimeImmutable $tokensValidAfter = null;
 
+    /**
+     * The TOTP time step of the last code that was accepted, or NULL when none has been.
+     *
+     * A code is accepted only for a step strictly after this one (RFC 6238 section 5.2), which is
+     * what makes a code that was observed worthless afterwards. Moved only by a conditional UPDATE
+     * ({@see UserRepository::advanceTotpTimestep()}), never by assigning it here, so two requests
+     * presenting the same code cannot both advance it.
+     */
+    #[ORM\Column(type: 'integer', nullable: true)]
+    private ?int $lastTotpTimestep = null;
+
     // Roles and group memberships are deliberately NOT modelled here.
     //
     // They belong to the Acl context, which owns `role_assignment` and `group_membership`
@@ -183,6 +194,11 @@ class User
         return $this->totpSecretEncryptedProvisional;
     }
 
+    public function lastTotpTimestep(): ?int
+    {
+        return $this->lastTotpTimestep;
+    }
+
     public function isMfaRequired(): bool
     {
         return $this->mfaRequired;
@@ -230,6 +246,8 @@ class User
     {
         $this->totpSecretEncrypted = null;
         $this->totpSecretEncryptedProvisional = null;
+        // The step belonged to the secret that is gone; a new secret starts its own history.
+        $this->lastTotpTimestep = null;
     }
 
     public function requireMfa(): void
@@ -255,12 +273,6 @@ class User
         }
 
         $this->username = $username;
-    }
-
-    public function recordFailedLogin(DateTimeImmutable $lockedUntil): void
-    {
-        ++$this->failedLoginCount;
-        $this->lockedUntil = $lockedUntil;
     }
 
     public function recordSuccessfulLogin(): void
@@ -355,6 +367,7 @@ class User
         // An erased account leaves no second factor behind either.
         $this->totpSecretEncrypted = null;
         $this->totpSecretEncryptedProvisional = null;
+        $this->lastTotpTimestep = null;
         $this->mfaRequired = false;
     }
 }

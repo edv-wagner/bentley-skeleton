@@ -6,7 +6,9 @@ namespace App\Account\Application\Service;
 
 use App\Account\Domain\AccountException;
 use App\Account\Domain\MfaRecoveryCodeRepository;
+use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
@@ -22,11 +24,16 @@ use Symfony\Component\Uid\Uuid;
  * Refused on the administrator's own account: a factor an administrator may strip from
  * themselves is a factor a stolen session may strip, with no second factor and no password to
  * stop it (ADR-0047). The self-service path asks for both.
+ *
+ * The account row is locked while the factor and its codes are removed and the sessions are
+ * revoked, so a recovery code or a TOTP code that is in flight cannot open a session behind the
+ * reset (ADR-0049).
  */
 final readonly class AdminResetTwoFactorService
 {
     public function __construct(
         private LoadAdministeredUserService $loadUser,
+        private UserRepository $users,
         private MfaRecoveryCodeRepository $recoveryCodes,
         private RevokeAllSessionsService $revokeAllSessions,
         private AuditFacade $audit,
@@ -36,19 +43,23 @@ final readonly class AdminResetTwoFactorService
 
     public function __invoke(Uuid $userId, Uuid $changedBy): void
     {
-        $user = ($this->loadUser)($userId, $changedBy, 'user.update');
+        Atomically::run($this->em, function () use ($userId, $changedBy): void {
+            ($this->loadUser)($userId, $changedBy, 'user.update');
 
-        if ($userId->equals($changedBy)) {
-            throw AccountException::cannotAdministerOwnAccount();
-        }
+            $user = $this->users->lockById($userId) ?? throw AccountException::noSuchAccount();
 
-        $user->clearTotpSecret();
-        $user->clearMfaRequirement();
-        $this->recoveryCodes->deleteAllForUser($user->id());
-        $this->em->flush();
+            if ($userId->equals($changedBy)) {
+                throw AccountException::cannotAdministerOwnAccount();
+            }
 
-        ($this->revokeAllSessions)($user->id(), $changedBy);
+            $user->clearTotpSecret();
+            $user->clearMfaRequirement();
+            $this->recoveryCodes->deleteAllForUser($user->id());
+            $this->em->flush();
 
-        $this->audit->record(SecurityEventType::MfaResetByAdmin, $changedBy, ['subjectId' => $user->id()->toRfc4122()]);
+            ($this->revokeAllSessions)($user->id(), $changedBy);
+
+            $this->audit->record(SecurityEventType::MfaResetByAdmin, $changedBy, ['subjectId' => $user->id()->toRfc4122()]);
+        });
     }
 }

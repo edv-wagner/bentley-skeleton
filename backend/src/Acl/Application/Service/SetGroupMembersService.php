@@ -11,6 +11,7 @@ use App\Acl\Domain\SubjectRepository;
 use App\Acl\Domain\UserGroup;
 use App\Acl\Domain\UserGroupRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
@@ -46,6 +47,16 @@ final readonly class SetGroupMembersService
      * @param list<string> $userIds
      */
     public function __invoke(Uuid $groupId, array $userIds, Uuid $changedBy): UserGroup
+    {
+        // One transaction: the last-super-administrator check holds a lock until it ends, so the
+        // check and the change it permits cannot interleave with another one (ADR-0049).
+        return Atomically::run($this->em, fn (): UserGroup => $this->change($groupId, $userIds, $changedBy));
+    }
+
+    /**
+     * @param list<string> $userIds
+     */
+    private function change(Uuid $groupId, array $userIds, Uuid $changedBy): UserGroup
     {
         $group = $this->groups->findById($groupId);
 

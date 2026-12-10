@@ -10,13 +10,20 @@ use App\Account\Domain\AccountException;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\SecretDecryptionFailed;
 use App\Shared\Domain\SecretEncryptor;
 use App\Shared\Domain\SecurityEventType;
+use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
 
 /**
  * @responsibility Verifies a TOTP second factor to complete the authenticated session.
+ *
+ * A code is accepted once: its time step is recorded with one conditional UPDATE, and a code for
+ * a step at or before the recorded one is refused like a wrong code (RFC 6238 section 5.2,
+ * ADR-0049). The account row is locked first, so a factor reset that lands while this request is
+ * in flight happens entirely before it (and this request sees no secret) or entirely after it.
  */
 final readonly class VerifyTwoFactorService
 {
@@ -26,19 +33,36 @@ final readonly class VerifyTwoFactorService
         private SecretEncryptor $encryptor,
         private CompleteSessionService $completeSession,
         private AuditFacade $audit,
+        private EntityManagerInterface $em,
     ) {
     }
 
     public function __invoke(Uuid $userId, string $code, ?string $ipAddress, ?string $userAgent): IssuedSession
     {
-        $user = $this->users->findById($userId);
+        // A refusal is returned out of the transaction and thrown here: thrown inside, it would
+        // roll back the audit event that records the failed attempt.
+        $outcome = Atomically::run(
+            $this->em,
+            fn (): IssuedSession|AccountException => $this->attempt($userId, $code, $ipAddress, $userAgent),
+        );
 
-        // Anti-enumeration: every failure path — no such user, no enrolled secret, a wrong code —
-        // throws the identical 401, so a verify attempt cannot reveal which one failed. The
-        // username is never read from the body; the user is identified solely by the signed
-        // `sub` of the challenge token.
+        if ($outcome instanceof AccountException) {
+            throw $outcome;
+        }
+
+        return $outcome;
+    }
+
+    private function attempt(Uuid $userId, string $code, ?string $ipAddress, ?string $userAgent): IssuedSession|AccountException
+    {
+        $user = $this->users->lockById($userId);
+
+        // Anti-enumeration: every failure path — no such user, no enrolled secret, a wrong code,
+        // a replayed one — yields the identical 401, so a verify attempt cannot reveal which one
+        // failed. The username is never read from the body; the user is identified solely by the
+        // signed `sub` of the challenge token.
         if (!$user instanceof User) {
-            throw AccountException::invalidTwoFactorCode();
+            return AccountException::invalidTwoFactorCode();
         }
 
         $secretEncrypted = $user->totpSecretEncrypted();
@@ -46,7 +70,7 @@ final readonly class VerifyTwoFactorService
         // The empty-string half guards against a corrupted row and narrows the type for the
         // decryptor, which requires a non-empty ciphertext.
         if (null === $secretEncrypted || '' === $secretEncrypted) {
-            throw AccountException::invalidTwoFactorCode();
+            return AccountException::invalidTwoFactorCode();
         }
 
         try {
@@ -60,13 +84,16 @@ final readonly class VerifyTwoFactorService
             // the encryption key rotated without re-enrolment.
             $this->audit->record(SecurityEventType::MfaChallengeFailed, $user->id());
 
-            throw AccountException::invalidTwoFactorCode();
+            return AccountException::invalidTwoFactorCode();
         }
 
-        if (!$this->totp->verify($secret, $code)) {
+        $step = $this->totp->verify($secret, $code);
+
+        // "Wrong" and "already used" are one answer, and one audit event.
+        if (null === $step || !$this->users->advanceTotpTimestep($user->id(), $step)) {
             $this->audit->record(SecurityEventType::MfaChallengeFailed, $user->id());
 
-            throw AccountException::invalidTwoFactorCode();
+            return AccountException::invalidTwoFactorCode();
         }
 
         $this->audit->record(SecurityEventType::MfaVerified, $user->id());
