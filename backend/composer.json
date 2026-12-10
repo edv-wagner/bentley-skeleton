@@ -15,7 +15,6 @@
         "lexik/jwt-authentication-bundle": "^3.2",
         "nelmio/api-doc-bundle": "^5.11",
         "nelmio/cors-bundle": "^2.6",
-        "predis/predis": "^3",
         "sentry/sentry-symfony": "^5.12",
         "spomky-labs/otphp": "^11.5",
         "stof/doctrine-extensions-bundle": "^1.15",
