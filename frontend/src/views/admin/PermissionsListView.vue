@@ -2,6 +2,7 @@
 import { computed, onMounted } from 'vue'
 
 import { listPermissions, type AdminPermission } from '@/api/admin/permissions'
+import PageHeader from '@/components/app/PageHeader.vue'
 import ErrorState from '@/components/data/ErrorState.vue'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -29,16 +30,14 @@ const byResource = computed(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div>
-      <h1 class="text-2xl font-semibold tracking-tight">Berechtigungen</h1>
-      <p class="text-sm text-muted-foreground">
-        Im Code deklariert und in die Datenbank synchronisiert — dadurch sind Erteilungen in Git
-        diffbar und überstehen ein erneutes Deployment. Diese Liste stammt aus den
-        Datenbankzeilen: Weicht sie vom Katalog im Code ab, wurde der Sync-Befehl nicht
-        ausgeführt.
-      </p>
-    </div>
+  <div class="space-y-6">
+    <PageHeader title="Berechtigungen">
+      <template #info>
+        Berechtigungen werden im Code festgelegt und in die Datenbank übertragen. So bleiben sie
+        in Git nachvollziehbar. Diese Liste zeigt den Stand der Datenbank. Fehlt hier etwas, das
+        im Code steht, wurde der Sync-Befehl noch nicht ausgeführt.
+      </template>
+    </PageHeader>
 
     <ErrorState v-if="error" :error="error" @retry="load()" />
 
@@ -51,8 +50,8 @@ const byResource = computed(() => {
         <CardHeader>
           <CardTitle class="capitalize">{{ group.resource }}</CardTitle>
         </CardHeader>
-        <CardContent class="flex flex-wrap gap-1">
-          <Badge v-for="permission in group.permissions" :key="permission.id" variant="outline">
+        <CardContent class="flex flex-wrap gap-1.5">
+          <Badge v-for="permission in group.permissions" :key="permission.id" variant="outline" class="font-mono">
             {{ permission.action }}
           </Badge>
         </CardContent>

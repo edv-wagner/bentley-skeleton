@@ -16,7 +16,7 @@ const props = withDefaults(
       v-bind="props"
       :class="
         cn(
-          'z-50 overflow-hidden rounded-md bg-foreground px-2.5 py-1 text-xs text-background shadow-md',
+          'z-50 overflow-hidden rounded-lg bg-foreground px-2.5 py-1.5 text-xs text-background shadow-md',
           props.class,
         )
       "

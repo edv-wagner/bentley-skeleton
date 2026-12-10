@@ -17,8 +17,8 @@ import { Label } from '@/components/ui/label'
  * Confirmation for an action that cannot be undone.
  *
  * `confirmPhrase` makes the user type something exact. That is not friction for its own sake:
- * a modal with a single red button is dismissed by reflex, and the actions using this one —
- * erasing a person's data, deleting a role every holder depends on — have no undo.
+ * a modal with a single red button is dismissed by reflex, and the actions using this one
+ * (erasing a person's data, deleting a role every holder depends on) have no undo.
  */
 const props = defineProps<{
   title: string
@@ -51,7 +51,7 @@ watch(open, (isOpen) => {
 
       <div v-if="props.confirmPhrase" class="space-y-1.5">
         <Label for="confirm-phrase">
-          Tippen Sie <code class="font-semibold">{{ props.confirmPhrase }}</code> zur Bestätigung
+          Zur Bestätigung <code class="font-mono font-semibold">{{ props.confirmPhrase }}</code> eingeben
         </Label>
         <Input id="confirm-phrase" v-model="typed" autocomplete="off" />
       </div>

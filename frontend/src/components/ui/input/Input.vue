@@ -12,7 +12,7 @@ const model = defineModel<string | number | null>()
     v-model="model"
     :class="
       cn(
-        'flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors',
+        'flex h-10 w-full rounded-lg border border-input bg-card px-3 py-1 text-sm shadow-xs transition-colors',
         'placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50',
         'aria-[invalid=true]:border-destructive',
         props.class,

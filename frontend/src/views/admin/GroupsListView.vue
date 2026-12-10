@@ -14,6 +14,8 @@ import {
 } from '@/api/admin/groups'
 import { listRoles, type AdminRole } from '@/api/admin/roles'
 import { listUsers } from '@/api/admin/users'
+import InfoTip from '@/components/InfoTip.vue'
+import PageHeader from '@/components/app/PageHeader.vue'
 import ConfirmDialog from '@/components/data/ConfirmDialog.vue'
 import DataTable, { type Column } from '@/components/data/DataTable.vue'
 import { Badge } from '@/components/ui/badge'
@@ -65,7 +67,7 @@ onMounted(async () => {
 const columns: Column[] = [
   { key: 'name', label: 'Gruppe' },
   { key: 'description', label: 'Beschreibung' },
-  { key: 'roles', label: 'Getragene Rollen' },
+  { key: 'roles', label: 'Rollen' },
   { key: 'memberCount', label: 'Mitglieder' },
   { key: 'actions', label: '', class: 'w-12 text-right' },
 ]
@@ -301,18 +303,16 @@ async function confirmDelete(): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 class="text-2xl font-semibold tracking-tight">Gruppen</h1>
-        <p class="text-sm text-muted-foreground">
-          Eine Gruppe macht „die Leute in diesem Team“ zu einem einzigen Subjekt. Hier angehängte
-          Rollen erbt jedes Mitglied — wer einer Gruppe hinzugefügt wird, erhält also alles, was sie
-          trägt.
-        </p>
-      </div>
-      <Button v-if="canCreate" @click="createOpen = true"><Plus /> Neue Gruppe</Button>
-    </div>
+  <div class="space-y-6">
+    <PageHeader title="Gruppen">
+      <template #info>
+        Eine Gruppe fasst die Leute eines Teams zusammen. Jedes Mitglied bekommt die Rollen der
+        Gruppe. Wer neu dazukommt, darf also sofort alles, was die Gruppe darf.
+      </template>
+      <template #actions>
+        <Button v-if="canCreate" @click="createOpen = true"><Plus /> Neue Gruppe</Button>
+      </template>
+    </PageHeader>
 
     <DataTable
       :columns="columns"
@@ -327,12 +327,12 @@ async function confirmDelete(): Promise<void> {
         <span class="font-medium">{{ row.name }}</span>
       </template>
       <template #cell:description="{ row }">
-        <span class="text-muted-foreground">{{ row.description ?? '—' }}</span>
+        <span class="text-muted-foreground">{{ row.description ?? 'Keine Beschreibung' }}</span>
       </template>
       <template #cell:roles="{ row }">
         <span v-if="row.roles.length === 0" class="text-xs text-muted-foreground">Keine</span>
         <div v-else class="flex flex-wrap gap-1">
-          <Badge v-for="role in row.roles" :key="role" variant="secondary">{{ role }}</Badge>
+          <Badge v-for="role in row.roles" :key="role" variant="secondary" class="font-mono">{{ role }}</Badge>
         </div>
       </template>
       <template #cell:memberCount="{ row }">{{ row.memberCount }}</template>
@@ -378,9 +378,11 @@ async function confirmDelete(): Promise<void> {
         </DialogHeader>
         <form id="create-group" class="space-y-3" @submit.prevent="submitCreate">
           <div class="space-y-1.5">
-            <Label for="group-name">Name</Label>
+            <div class="flex items-center gap-1">
+              <Label for="group-name">Name</Label>
+              <InfoTip class="-my-1">Kleinbuchstaben, Ziffern und Bindestriche.</InfoTip>
+            </div>
             <Input id="group-name" v-model="form.name" placeholder="platform-team" />
-            <p class="text-xs text-muted-foreground">Kleinbuchstaben, Ziffern und Bindestriche.</p>
           </div>
           <div class="space-y-1.5">
             <Label for="group-description">Beschreibung</Label>
@@ -401,8 +403,7 @@ async function confirmDelete(): Promise<void> {
         <DialogHeader>
           <DialogTitle>{{ editing?.name }} bearbeiten</DialogTitle>
           <DialogDescription>
-            Ein Gruppenname darf korrigiert werden — anders als bei einem Rollennamen gleicht nichts
-            im Code darauf ab.
+            Anders als Rollennamen dürfen Sie Gruppennamen jederzeit ändern.
           </DialogDescription>
         </DialogHeader>
         <form id="edit-group" class="space-y-3" @submit.prevent="submitEdit">
@@ -432,8 +433,8 @@ async function confirmDelete(): Promise<void> {
         <DialogHeader>
           <DialogTitle>Rollen von {{ editingRoles?.name }}</DialogTitle>
           <DialogDescription>
-            Jedes Mitglied erbt diese Rollen. Sie können nur eine Rolle anhängen, deren
-            Berechtigungen Sie selbst besitzen.
+            Jedes Mitglied bekommt diese Rollen. Sie können nur Rollen anhängen, deren Rechte Sie
+            selbst haben.
           </DialogDescription>
         </DialogHeader>
         <div class="max-h-80 space-y-1 overflow-y-auto">
@@ -444,15 +445,15 @@ async function confirmDelete(): Promise<void> {
           >
             <input
               type="checkbox"
-              class="size-4"
+              class="size-4 accent-primary"
               :checked="selectedRoles.includes(role.name)"
               @change="toggleRole(role.name)"
             />
-            <code>{{ role.name }}</code>
+            <code class="font-mono text-xs">{{ role.name }}</code>
           </label>
           <p v-if="roles.length === 0" class="text-sm text-muted-foreground">
-            Es konnten keine Rollen geladen werden. Dafür wird die Berechtigung
-            <code>role.read</code> benötigt.
+            Rollen lassen sich nicht laden. Dafür brauchen Sie die Berechtigung
+            <code class="font-mono">role.read</code>.
           </p>
         </div>
         <DialogFooter>
@@ -472,8 +473,8 @@ async function confirmDelete(): Promise<void> {
         <DialogHeader>
           <DialogTitle>Mitglieder von {{ editingMembers?.name }}</DialogTitle>
           <DialogDescription>
-            Beim Speichern wird die gesamte Mitgliedschaft ersetzt. Wer nicht angehakt ist, wird
-            entfernt und verliert ab der nächsten Anfrage alles, was die Gruppe ihm erteilt hat.
+            Wer beim Speichern nicht angehakt ist, fliegt aus der Gruppe und verliert sofort ihre
+            Rechte.
           </DialogDescription>
         </DialogHeader>
 
@@ -492,19 +493,19 @@ async function confirmDelete(): Promise<void> {
           >
             <input
               type="checkbox"
-              class="size-4"
+              class="size-4 accent-primary"
               :checked="selectedMembers.includes(user.id)"
               @change="toggleMember(user.id)"
             />
             {{ user.username }}
           </label>
           <p v-if="usersUnavailable" class="text-sm text-muted-foreground">
-            Es konnten keine Benutzer geladen werden. Dafür wird die Berechtigung
-            <code>user.read</code> benötigt.
+            Benutzer lassen sich nicht laden. Dafür brauchen Sie die Berechtigung
+            <code class="font-mono">user.read</code>.
           </p>
           <p v-else-if="searchTotal > searchHits.length" class="px-2 text-xs text-muted-foreground">
-            {{ searchHits.length }} von {{ searchTotal }} Treffern — Suche eingrenzen, um weitere zu
-            finden.
+            {{ searchHits.length }} von {{ searchTotal }} Treffern. Grenzen Sie die Suche ein, um
+            weitere zu finden.
           </p>
         </div>
 
@@ -522,7 +523,7 @@ async function confirmDelete(): Promise<void> {
     <ConfirmDialog
       :open="deleting !== null"
       :title="`${deleting?.name} löschen?`"
-      description="Die Mitglieder verlieren sofort alles, was diese Gruppe ihnen erteilt hat. Das lässt sich nicht rückgängig machen."
+      description="Die Mitglieder verlieren sofort alle Rechte aus dieser Gruppe. Das lässt sich nicht rückgängig machen."
       confirm-label="Gruppe löschen"
       :busy="busy"
       @update:open="(o: boolean) => !o && (deleting = null)"

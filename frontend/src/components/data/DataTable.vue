@@ -33,7 +33,7 @@ defineSlots<{
 </script>
 
 <template>
-  <div class="rounded-xl border border-border bg-card">
+  <div class="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
     <ErrorState v-if="props.error" :error="props.error" @retry="$emit('retry')" />
 
     <Table v-else>

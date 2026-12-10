@@ -58,3 +58,8 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
 /** `refresh_token_reuse` reads badly in a table; this is display only. */
 export const humaniseEventType = (type: string): string =>
   EVENT_TYPE_LABELS[type] ?? type.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
+
+/** The known event types with their labels, for the type filter. Sorted by label. */
+export const AUDIT_EVENT_TYPES: { value: string; label: string }[] = Object.entries(EVENT_TYPE_LABELS)
+  .map(([value, label]) => ({ value, label }))
+  .sort((a, b) => a.label.localeCompare(b.label, 'de'))

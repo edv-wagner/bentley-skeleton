@@ -31,6 +31,17 @@ Pinia store in `src/stores/`. Skip it for state that belongs to one component.
 `src/views/`. It renders and dispatches; it does not decide. Anything resembling a rule
 belongs in a composable or the store.
 
+Open the screen with `PageHeader` (title, optional `#actions`, at most one short sentence).
+Explanations go behind an `InfoTip`, next to what they explain: the `#info` slot of
+`PageHeader`, a card title, or a form field's `hint` (which `FormField` renders as an `InfoTip`
+and keeps readable for screen readers). Only what a user must know before acting, such as an
+irreversible consequence, stays visible. Colours come from the tokens in `style.css`, never
+raw values (ADR-0046).
+
+Write UI text in plain, natural German. No long dash "—" in anything a user sees; use a
+period, comma, colon or parentheses. A missing value is a word ("nie", "keine", "unbekannt"),
+not a dash.
+
 ## 4. The route
 
 `src/router/index.ts`, with a guard if the screen requires authentication.
@@ -92,6 +103,7 @@ loaded.
 - [ ] API calls in `src/api/<topic>.ts`, going through `client.ts`
 - [ ] No `fetch()` outside `client.ts`
 - [ ] View has no business logic
+- [ ] `PageHeader` on top, explanations in `InfoTip`, no "—" in user-facing text
 - [ ] Route guard where authentication is required
 - [ ] `v-can` used for display only, with the endpoint enforcing the real check
 - [ ] Vitest for the component, Playwright for the flow

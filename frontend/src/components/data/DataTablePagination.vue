@@ -13,9 +13,9 @@ const to = computed(() => Math.min(props.page * props.perPage, props.total))
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center justify-between gap-2 px-1 py-3 text-sm">
+  <div class="flex flex-wrap items-center justify-between gap-2 px-1 py-1 text-sm">
     <p class="text-muted-foreground" aria-live="polite">
-      {{ from }}–{{ to }} von {{ props.total }}
+      {{ from }} bis {{ to }} von {{ props.total }}
     </p>
 
     <div class="flex items-center gap-2">

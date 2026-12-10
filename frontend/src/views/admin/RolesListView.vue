@@ -11,6 +11,8 @@ import {
   updateRole,
   type AdminRole,
 } from '@/api/admin/roles'
+import InfoTip from '@/components/InfoTip.vue'
+import PageHeader from '@/components/app/PageHeader.vue'
 import ConfirmDialog from '@/components/data/ConfirmDialog.vue'
 import DataTable, { type Column } from '@/components/data/DataTable.vue'
 import { Badge } from '@/components/ui/badge'
@@ -155,18 +157,16 @@ const grouped = computed(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 class="text-2xl font-semibold tracking-tight">Rollen</h1>
-        <p class="text-sm text-muted-foreground">
-          Eine Rolle ist ein benanntes Bündel von Berechtigungen. Sie einem Benutzer oder einer
-          Gruppe zu erteilen, ist die grobe Schicht des Zugriffsmodells — objektbezogene Einträge
-          verfeinern sie.
-        </p>
-      </div>
-      <Button v-if="canCreate" @click="createOpen = true"><Plus /> Neue Rolle</Button>
-    </div>
+  <div class="space-y-6">
+    <PageHeader title="Rollen">
+      <template #info>
+        Eine Rolle bündelt Berechtigungen unter einem Namen. Sie vergeben sie an Benutzer oder
+        Gruppen. Feinere Regeln für einzelne Objekte kommen über die ACL dazu.
+      </template>
+      <template #actions>
+        <Button v-if="canCreate" @click="createOpen = true"><Plus /> Neue Rolle</Button>
+      </template>
+    </PageHeader>
 
     <DataTable
       :columns="columns"
@@ -177,22 +177,20 @@ const grouped = computed(() => {
       @retry="load()"
     >
       <template #cell:name="{ row }">
-        <code class="font-medium">{{ row.name }}</code>
+        <code class="font-mono text-[0.8125rem] font-medium">{{ row.name }}</code>
       </template>
       <template #cell:description="{ row }">
-        <span class="text-muted-foreground">{{ row.description ?? '—' }}</span>
+        <span class="text-muted-foreground">{{ row.description ?? 'Keine Beschreibung' }}</span>
       </template>
       <template #cell:permissions="{ row }">
         <!-- ROLE_SUPER_ADMIN carries no rows on purpose: it short-circuits the resolver, so a
              permission list on it would imply a meaning it does not have. -->
-        <span v-if="isSuperAdmin(row)" class="text-xs text-muted-foreground">
-          Übergeht jede Prüfung
-        </span>
+        <Badge v-if="isSuperAdmin(row)" variant="warning">Darf alles</Badge>
         <span v-else-if="row.permissions.length === 0" class="text-xs text-muted-foreground">
           Keine angehängt
         </span>
         <div v-else class="flex flex-wrap gap-1">
-          <Badge v-for="permission in row.permissions" :key="permission" variant="secondary">
+          <Badge v-for="permission in row.permissions" :key="permission" variant="secondary" class="font-mono">
             {{ permission }}
           </Badge>
         </div>
@@ -231,18 +229,19 @@ const grouped = computed(() => {
         <DialogHeader>
           <DialogTitle>Neue Rolle</DialogTitle>
           <DialogDescription>
-            Die Rolle beginnt leer. Berechtigungen hängen Sie danach an — erteilen können Sie nur,
-            was Sie selbst besitzen.
+            Die Rolle startet leer. Berechtigungen hängen Sie danach an.
           </DialogDescription>
         </DialogHeader>
         <form id="create-role" class="space-y-3" @submit.prevent="submitCreate">
           <div class="space-y-1.5">
-            <Label for="role-name">Name</Label>
+            <div class="flex items-center gap-1">
+              <Label for="role-name">Name</Label>
+              <InfoTip class="-my-1">
+                Großbuchstaben, beginnend mit <code class="font-mono">ROLE_</code>. Den Namen
+                können Sie später nicht mehr ändern, weil er in jedem Access-Token steht.
+              </InfoTip>
+            </div>
             <Input id="role-name" v-model="newName" placeholder="ROLE_SUPPORT_LEAD" />
-            <p class="text-xs text-muted-foreground">
-              Großbuchstaben, beginnend mit <code>ROLE_</code>. Namen lassen sich später nicht
-              mehr ändern — sie stehen in jedem Access-Token.
-            </p>
           </div>
           <div class="space-y-1.5">
             <Label for="role-description">Beschreibung</Label>
@@ -282,8 +281,8 @@ const grouped = computed(() => {
         <DialogHeader>
           <DialogTitle>Berechtigungen von {{ granting?.name }}</DialogTitle>
           <DialogDescription>
-            Wer diese Rolle besitzt, erhält alles, was hier angehakt ist. Sie können nur eine
-            Berechtigung erteilen, die Sie selbst besitzen — alles andere weist der Server ab.
+            Wer diese Rolle hat, darf alles, was hier angehakt ist. Vergeben können Sie nur Rechte,
+            die Sie selbst haben.
           </DialogDescription>
         </DialogHeader>
 
@@ -300,17 +299,17 @@ const grouped = computed(() => {
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="selected.includes(permission.name)"
                   @change="toggle(permission.name)"
                 />
-                <code>{{ permission.name }}</code>
+                <code class="font-mono text-xs">{{ permission.name }}</code>
               </label>
             </div>
           </div>
           <p v-if="grouped.length === 0" class="text-sm text-muted-foreground">
-            Der Berechtigungskatalog konnte nicht geladen werden. Dafür wird die Berechtigung
-            <code>permission.read</code> benötigt.
+            Der Berechtigungskatalog lässt sich nicht laden. Dafür brauchen Sie die Berechtigung
+            <code class="font-mono">permission.read</code>.
           </p>
         </div>
 
@@ -326,7 +325,7 @@ const grouped = computed(() => {
     <ConfirmDialog
       :open="deleting !== null"
       :title="`${deleting?.name} löschen?`"
-      description="Wer diese Rolle besitzt, verliert sofort alles, was sie ihm erteilt hat. Das lässt sich nicht rückgängig machen."
+      description="Wer diese Rolle hat, verliert sofort alle Rechte daraus. Das lässt sich nicht rückgängig machen."
       confirm-label="Rolle löschen"
       :busy="busy"
       @update:open="(o: boolean) => !o && (deleting = null)"
