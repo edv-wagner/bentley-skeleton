@@ -319,6 +319,50 @@ abstract class ApiTestCase extends WebTestCase
         $this->em->flush();
     }
 
+    /**
+     * An entry on every instance of a class (`resource_id IS NULL`), for one user.
+     */
+    final protected function grantOnClass(User $subject, string $resourceClass, string $permissionName, AclEffect $effect): void
+    {
+        $this->em->persist(new AclEntry(
+            AclSubjectType::User,
+            $subject->id(),
+            $resourceClass,
+            null,
+            $this->permission($permissionName),
+            $effect,
+            $this->clock->now(),
+        ));
+        $this->em->flush();
+        $subject->bumpAclVersion();
+        $this->em->flush();
+    }
+
+    /**
+     * A user who holds only the baseline role plus exactly these permissions, through a role of
+     * their own: the shape of a delegated administrator (ADR-0047).
+     */
+    final protected function createDelegate(string $label, string ...$permissions): User
+    {
+        $user = $this->createUser($label);
+        $role = 'ROLE_TEST_DELEGATE_'.strtoupper(bin2hex(random_bytes(4)));
+        $this->assignRole($user, $role);
+
+        foreach ($permissions as $permission) {
+            $this->grantRolePermission($role, $permission);
+        }
+
+        return $user;
+    }
+
+    final protected function createSuperAdmin(string $label): User
+    {
+        $user = $this->createUser($label);
+        $this->assignRole($user, Role::SUPER_ADMIN);
+
+        return $user;
+    }
+
     final protected function permission(string $name): Permission
     {
         $permission = $this->em->getRepository(Permission::class)->findOneBy(['name' => $name]);

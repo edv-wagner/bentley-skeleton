@@ -38,6 +38,17 @@ final readonly class AccountFacade
         return $this->users->findById($userId)?->username();
     }
 
+    /**
+     * May this account sign in right now, by status alone?
+     *
+     * False for an unknown id. Lets Acl count only the administrators who can actually act when
+     * it asks whether a change would leave one behind.
+     */
+    public function canSignIn(Uuid $userId): bool
+    {
+        return $this->users->findById($userId)?->status()->canAuthenticate() ?? false;
+    }
+
     public function exists(Uuid $userId): bool
     {
         return null !== $this->users->findById($userId);

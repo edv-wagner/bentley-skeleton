@@ -7,8 +7,6 @@ namespace App\Account\Application\Service;
 use App\Account\Application\CreatedUser;
 use App\Account\Application\PasswordHasher;
 use App\Account\Domain\AccountException;
-use App\Account\Domain\User;
-use App\Account\Domain\UserRepository;
 use App\Account\Domain\UserStatus;
 use App\Audit\Application\AuditFacade;
 use App\Shared\Domain\Clock;
@@ -23,11 +21,15 @@ use Symfony\Component\Uid\Uuid;
  * The new temporary password is returned once for the administrator to hand over out-of-band,
  * and every existing session is revoked so the old credential stops working immediately. The
  * plaintext never persists and never logs (ADR-0024).
+ *
+ * Refused on the administrator's own account, where the self-service path asks for the current
+ * password; an administrator who could reset themselves here would turn a stolen session into
+ * durable ownership of the account (ADR-0047).
  */
 final readonly class ResetUserPasswordService
 {
     public function __construct(
-        private UserRepository $users,
+        private LoadAdministeredUserService $loadUser,
         private PasswordHasher $hasher,
         private RevokeAllSessionsService $revokeSessions,
         private AuditFacade $audit,
@@ -39,10 +41,10 @@ final readonly class ResetUserPasswordService
 
     public function __invoke(Uuid $userId, Uuid $resetBy): CreatedUser
     {
-        $user = $this->users->findById($userId);
+        $user = ($this->loadUser)($userId, $resetBy, 'user.update');
 
-        if (!$user instanceof User) {
-            throw AccountException::noSuchAccount();
+        if ($userId->equals($resetBy)) {
+            throw AccountException::cannotAdministerOwnAccount();
         }
 
         if (UserStatus::Anonymised === $user->status()) {

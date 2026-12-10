@@ -20,12 +20,18 @@ use Symfony\Component\Uid\Uuid;
  * grant that fails to apply is an inconvenience; a revocation that fails to apply is the
  * access someone was supposed to lose, and it fails silently — which is why the cache
  * invalidation below is not optional (ADR-0011, ADR-0021).
+ *
+ * Revoking is bounded like granting (ADR-0047): only someone who holds everything the role
+ * carries may take it away, ROLE_SUPER_ADMIN only by a super administrator, and never from the
+ * last active one.
  */
 final readonly class RevokeRoleService
 {
     public function __construct(
         private RoleRepository $roles,
         private SubjectRepository $subjects,
+        private PrivilegeCeilingService $ceiling,
+        private LastSuperAdminGuardService $lastSuperAdmin,
         private InvalidateAclCachesService $invalidate,
         private AuditFacade $audit,
         private EntityManagerInterface $em,
@@ -39,6 +45,9 @@ final readonly class RevokeRoleService
         if (!$role instanceof Role) {
             throw AclException::noSuchRole($roleName);
         }
+
+        $this->ceiling->refuseRole($role, $revokedBy);
+        $this->lastSuperAdmin->refuseRevokingRole($userId, $role);
 
         // Idempotent: revoking a role the user never held is not an error, it is a request for
         // a state that already holds.

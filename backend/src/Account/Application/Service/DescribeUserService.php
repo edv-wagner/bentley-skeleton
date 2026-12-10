@@ -39,11 +39,13 @@ final readonly class DescribeUserService
      *     mfaEnrolled: bool, mfaRequired: bool
      * }
      */
-    public function __invoke(Uuid $userId): array
+    public function __invoke(Uuid $userId, Uuid $actorId): array
     {
         $user = $this->users->findById($userId);
 
-        if (!$user instanceof User) {
+        // The same object-level question the list asks (INV-19). A refusal reads as "no such
+        // account", so a hidden account is not confirmed to exist.
+        if (!$user instanceof User || !$this->acl->isGranted($actorId, 'user.read', $user)) {
             throw AccountException::noSuchAccount();
         }
 

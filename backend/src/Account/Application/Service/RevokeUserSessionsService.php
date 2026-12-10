@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Account\Application\Service;
 
-use App\Account\Domain\AccountException;
-use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
 use App\Shared\Domain\SecurityEventType;
 use Symfony\Component\Uid\Uuid;
@@ -19,7 +17,7 @@ use Symfony\Component\Uid\Uuid;
 final readonly class RevokeUserSessionsService
 {
     public function __construct(
-        private UserRepository $users,
+        private LoadAdministeredUserService $loadUser,
         private RevokeAllSessionsService $revokeAll,
         private AuditFacade $audit,
     ) {
@@ -27,9 +25,7 @@ final readonly class RevokeUserSessionsService
 
     public function __invoke(Uuid $userId, Uuid $revokedBy): int
     {
-        if (null === $this->users->findById($userId)) {
-            throw AccountException::noSuchAccount();
-        }
+        ($this->loadUser)($userId, $revokedBy, 'user.update');
 
         $revoked = ($this->revokeAll)($userId);
 

@@ -161,6 +161,21 @@ final class AccountException extends RuntimeException implements DomainProblem
         return new self('You cannot change the status of your own account.', ProblemKind::Conflict);
     }
 
+    /**
+     * An administrator may not use the administrative reset routes on their own account.
+     *
+     * The self-service routes ask for the current password, and for a second factor where one
+     * is enrolled. The administrative ones ask for neither, because they exist for somebody
+     * else's account; pointing them at one's own turns a stolen session into the account.
+     */
+    public static function cannotAdministerOwnAccount(): self
+    {
+        return new self(
+            'Use your account settings to change your own password or second factor.',
+            ProblemKind::Conflict,
+        );
+    }
+
     public static function accountIsAnonymised(): self
     {
         return new self('This account has been erased. Its status is final.', ProblemKind::Conflict);

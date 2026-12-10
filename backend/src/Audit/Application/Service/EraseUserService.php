@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Audit\Application\Service;
 
 use App\Account\Application\AccountFacade;
+use App\Acl\Application\AclFacade;
 use App\Audit\Domain\EraseRefused;
 use Symfony\Component\Uid\Uuid;
 
@@ -17,12 +18,18 @@ use Symfony\Component\Uid\Uuid;
  * The self-erasure endpoint has no reason to carry that check, and this one cannot do without
  * it — an administrator who erases themselves cannot undo it, because the account that held
  * the permission no longer exists.
+ *
+ * Also bounded by what the administrator holds (ADR-0047): the target must be visible to them
+ * for `user.delete` on that one account, must not hold more than they do, and may not be the
+ * last active super administrator. Erasure is terminal and the installer will not mint a
+ * replacement, so each of those is a one-way door.
  */
 final readonly class EraseUserService
 {
     public function __construct(
         private ErasePersonalDataService $erase,
         private AccountFacade $accounts,
+        private AclFacade $acl,
     ) {
     }
 
@@ -35,9 +42,16 @@ final readonly class EraseUserService
             throw EraseRefused::ownAccount();
         }
 
-        if (!$this->accounts->exists($userId)) {
+        $user = $this->accounts->findById($userId);
+
+        // Object level, because `#[IsGranted('user.delete')]` has no subject and so never reads
+        // the entries on this account. Refused as "no such account", as the list shows it.
+        if (null === $user || !$this->acl->isGranted($erasedBy, 'user.delete', $user)) {
             throw EraseRefused::noSuchAccount();
         }
+
+        $this->acl->refuseActingOn($erasedBy, $userId);
+        $this->acl->refuseDeactivatingLastSuperAdmin($userId);
 
         return ($this->erase)($userId);
     }

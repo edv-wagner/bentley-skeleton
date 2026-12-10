@@ -110,6 +110,8 @@ final class AssignRoleControllerTest extends ApiTestCase
         $granter = $this->granter();
         $target = $this->createUser('target');
         $this->grantRolePermission(self::TARGET_ROLE, PermissionCatalog::ROLE_READ);
+        // The granter must hold what it hands out (ADR-0047), so it holds role.read too.
+        $this->grantRolePermission(self::GRANTER_ROLE, PermissionCatalog::ROLE_READ);
 
         // The target signs in first, then confirms they cannot read roles.
         $this->logIn($target);

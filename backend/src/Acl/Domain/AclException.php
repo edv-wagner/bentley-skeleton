@@ -90,6 +90,47 @@ final class AclException extends RuntimeException implements DomainProblem
         );
     }
 
+    /**
+     * The same ceiling, for acting on an account rather than granting a permission.
+     *
+     * A delegated `user.update` or `user.delete` holder who could reset the credentials of, or
+     * erase, an account that holds more than they do would be one request away from owning it.
+     * The wording does not say what the target holds: naming it would hand an actor who may not
+     * see it a description of the account.
+     */
+    public static function targetHoldsMoreThanYou(): self
+    {
+        return new self(
+            'You cannot act on an account that holds privileges you do not hold yourself.',
+            ProblemKind::Forbidden,
+        );
+    }
+
+    /**
+     * Super administrators are the only ones who can remove a super administrator's standing,
+     * for the same reason they are the only ones who can confer it.
+     */
+    public static function onlyASuperAdministratorMay(string $action): self
+    {
+        return new self(
+            \sprintf('Only a super administrator may %s.', $action),
+            ProblemKind::Forbidden,
+        );
+    }
+
+    /**
+     * Bootstrap refuses to create an administrator once any account exists, so the
+     * last super administrator is the one account that cannot be replaced in the application.
+     * Refuse rather than repair: the repair is a console command on the host.
+     */
+    public static function wouldLeaveNoSuperAdministrator(): self
+    {
+        return new self(
+            'This would leave the installation without an active super administrator.',
+            ProblemKind::Conflict,
+        );
+    }
+
     public static function groupNameTaken(string $name): self
     {
         return new self(\sprintf('A group named "%s" already exists.', $name), ProblemKind::Conflict);

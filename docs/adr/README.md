@@ -62,3 +62,4 @@ New decision? `make adr TITLE="..."`. See [../cookbook/add-adr.md](../cookbook/a
 | 0044 | [SPA security headers are set by Caddy, under a policy with no inline code](0044-spa-security-headers-are-set-by-caddy-under-a-policy-with-no-inline-code.md) | accepted |
 | 0045 | [Enforce agent rules with committed permissions and hooks, not prose](0045-enforce-agent-rules-with-committed-permissions-and-hooks-not-prose.md) | accepted |
 | 0046 | [Ink & Violet design and help texts behind an info icon](0046-ink-violet-design-and-help-texts-behind-an-info-icon.md) | accepted |
+| 0047 | [Admin actions are bounded by the actor's own privileges](0047-admin-actions-are-bounded-by-the-actor-s-own-privileges.md) | accepted |

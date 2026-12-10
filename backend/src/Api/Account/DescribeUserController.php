@@ -7,9 +7,11 @@ namespace App\Api\Account;
 use App\Account\Application\Service\DescribeUserService;
 use App\Api\Account\Response\DescribeUserResponse;
 use App\Api\Attribute\RateLimit;
+use App\Api\Security\AuthenticatedUser;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Requirement\Requirement;
+use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Uid\Uuid;
 
@@ -30,8 +32,8 @@ final readonly class DescribeUserController
     {
     }
 
-    public function __invoke(string $id): JsonResponse
+    public function __invoke(string $id, #[CurrentUser] AuthenticatedUser $actor): JsonResponse
     {
-        return new JsonResponse(DescribeUserResponse::from(($this->describeUser)(Uuid::fromString($id))));
+        return new JsonResponse(DescribeUserResponse::from(($this->describeUser)(Uuid::fromString($id), $actor->id())));
     }
 }

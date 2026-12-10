@@ -6,11 +6,11 @@ namespace App\Acl\Application;
 
 use App\Acl\Application\Service\AssignDefaultRoleService;
 use App\Acl\Application\Service\AssignRoleService;
-use App\Acl\Domain\AclEntryRepository;
-use App\Acl\Domain\PermissionCatalog;
+use App\Acl\Application\Service\LastSuperAdminGuardService;
+use App\Acl\Application\Service\ListClassLevelPermissionsService;
+use App\Acl\Application\Service\PrivilegeCeilingService;
 use App\Acl\Domain\Role;
 use App\Acl\Domain\SubjectRepository;
-use App\Acl\Domain\SubjectSet;
 use App\Acl\Domain\UserGroup;
 use Doctrine\ORM\QueryBuilder;
 use Symfony\Component\Uid\Uuid;
@@ -34,7 +34,9 @@ final readonly class AclFacade
     public function __construct(
         private PermissionResolver $resolver,
         private SubjectRepository $subjects,
-        private AclEntryRepository $entries,
+        private ListClassLevelPermissionsService $classLevelPermissions,
+        private PrivilegeCeilingService $privilegeCeiling,
+        private LastSuperAdminGuardService $lastSuperAdminGuard,
         private AssignDefaultRoleService $assignDefaultRole,
         private AssignRoleService $assignRole,
         private AclQueryFilter $queryFilter,
@@ -64,7 +66,7 @@ final readonly class AclFacade
      */
     public function makeAdministrator(Uuid $userId, Uuid $grantedBy): void
     {
-        ($this->assignRole)($userId, Role::SUPER_ADMIN, $grantedBy);
+        $this->assignRole->makeFirstAdministrator($userId, $grantedBy);
     }
 
     /**
@@ -92,10 +94,8 @@ final readonly class AclFacade
     /**
      * Class-level permissions this user holds, for the SPA to hide controls with.
      *
-     * Deliberately CLASS-level only. Object-level grants are not enumerable — "may read this
-     * one document" cannot be expressed as a permission name — and reporting the catalogue
-     * entry for it would tell the UI the user may read every document of that type. The
-     * result is advisory in any case (INV-16); the server re-checks every request.
+     * Deliberately CLASS-level only; see ListClassLevelPermissionsService. The result is
+     * advisory in any case (INV-16); the server re-checks every request.
      *
      * Lives here rather than in the caller because enumerating the catalogue means reading
      * PermissionCatalog, which is Acl's own vocabulary and not something another context may
@@ -105,16 +105,30 @@ final readonly class AclFacade
      */
     public function classLevelPermissionsOf(Uuid $userId): array
     {
-        $subjects = $this->subjects->subjectSetFor($userId);
-        $granted = [];
+        return ($this->classLevelPermissions)($userId);
+    }
 
-        foreach (PermissionCatalog::all() as $permission) {
-            if ($this->holdsAtClassLevel($userId, $subjects, $permission)) {
-                $granted[] = $permission;
-            }
-        }
+    /**
+     * Refuse when the target holds more than the actor does.
+     *
+     * The escalation ceiling for single-account administration: an actor with a delegated
+     * `user.update` or `user.delete` may act only on accounts whose privileges they hold
+     * themselves (ADR-0047). Throws a Forbidden domain problem; returns normally otherwise.
+     */
+    public function refuseActingOn(Uuid $actorId, Uuid $targetId): void
+    {
+        $this->privilegeCeiling->refuseTarget($actorId, $targetId);
+    }
 
-        return $granted;
+    /**
+     * Refuse when taking this account out of service would leave no active super administrator.
+     *
+     * Call before suspending or erasing an account. A no-op for accounts that are not super
+     * administrators.
+     */
+    public function refuseDeactivatingLastSuperAdmin(Uuid $userId): void
+    {
+        $this->lastSuperAdminGuard->refuseDeactivating($userId);
     }
 
     /**
@@ -158,25 +172,5 @@ final readonly class AclFacade
     public function groupNamesOf(Uuid $userId): array
     {
         return array_map(static fn (UserGroup $g): string => $g->name(), $this->subjects->groupsOf($userId));
-    }
-
-    /**
-     * Does this user hold the permission in general — by role, or by a class-level entry?
-     *
-     * Both halves are needed. Asking the resolver with a null resource answers only the role
-     * question, because with no resource there is no class to look entries up by. A user
-     * granted `audit.read` on every SecurityEvent would then be told they hold nothing, and
-     * the UI would hide a control the server would happily allow.
-     *
-     * Each candidate class is resolved through the normal tier logic rather than treated as an
-     * automatic yes, so a class-level DENY still refuses.
-     */
-    private function holdsAtClassLevel(Uuid $userId, SubjectSet $subjects, string $permission): bool
-    {
-        if ($this->resolver->isGranted($userId, $permission)) {
-            return true;
-        }
-
-        return array_any($this->entries->findClassLevelResourceClasses($subjects, $permission), fn (string $resourceClass): bool => $this->resolver->isGranted($userId, $permission, $resourceClass));
     }
 }

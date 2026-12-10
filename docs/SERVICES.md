@@ -32,6 +32,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `IssueTwoFactorChallengeService` | Mints the short-lived challenge token for a pending second factor. |
 | `ListActiveSessionsService` | Lists the sessions a user currently has open. |
 | `ListUsersService` | Lists the user accounts a caller is permitted to read. |
+| `LoadAdministeredUserService` | Loads the account an administrator acts on, refusing when the administrator may not act on it. |
 | `MintRecoveryCodesService` | Mints a fresh set of single-use recovery codes for a user. |
 | `RefreshSessionService` | Exchanges a valid refresh token for a fresh session. |
 | `ResetUserPasswordService` | Resets a user's password to a new system-generated temporary password. |
@@ -59,11 +60,14 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `DeleteRoleService` | Removes a role that is safe to delete. |
 | `EnsureBaselineRolesService` | Guarantees the roles the application cannot function without exist. |
 | `InvalidateAclCachesService` | Invalidates the cached authorization decisions belonging to a set of users. |
+| `LastSuperAdminGuardService` | Refuses a change that would leave the installation without an active super administrator. |
+| `ListClassLevelPermissionsService` | Lists the permissions a user holds on every instance of a class. |
 | `ListGroupMembersService` | Lists the users who belong to one group. |
 | `ListGroupsService` | Lists the groups this application defines. |
 | `ListPermissionsService` | Lists the permissions this application declares. |
 | `ListRolesService` | Lists the roles this application defines. |
 | `PermissionResolver` | Decides whether a subject holds a permission on a resource. |
+| `PrivilegeCeilingService` | Decides whether an actor holds every privilege that a target role or account carries. |
 | `RevokeRoleService` | Takes a role away from a user. |
 | `SetGroupMembersService` | Replaces the membership list of one group. |
 | `SetGroupRolesService` | Replaces the set of roles carried by one group. |

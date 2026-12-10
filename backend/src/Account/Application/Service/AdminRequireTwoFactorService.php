@@ -6,7 +6,6 @@ namespace App\Account\Application\Service;
 
 use App\Account\Domain\AccountException;
 use App\Account\Domain\User;
-use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
@@ -24,7 +23,7 @@ use Symfony\Component\Uid\Uuid;
 final readonly class AdminRequireTwoFactorService
 {
     public function __construct(
-        private UserRepository $users,
+        private LoadAdministeredUserService $loadUser,
         private AuditFacade $audit,
         private EntityManagerInterface $em,
     ) {
@@ -32,10 +31,10 @@ final readonly class AdminRequireTwoFactorService
 
     public function __invoke(Uuid $userId, bool $required, Uuid $changedBy): User
     {
-        $user = $this->users->findById($userId);
+        $user = ($this->loadUser)($userId, $changedBy, 'user.update');
 
-        if (!$user instanceof User) {
-            throw AccountException::noSuchAccount();
+        if ($userId->equals($changedBy)) {
+            throw AccountException::cannotAdministerOwnAccount();
         }
 
         if ($required === $user->isMfaRequired()) {

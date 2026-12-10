@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Acl\Application\Service;
 
-use App\Acl\Application\AclFacade;
 use App\Acl\Domain\AclException;
 use App\Acl\Domain\Role;
 use App\Acl\Domain\RoleRepository;
+use App\Acl\Domain\SubjectRepository;
 use App\Acl\Domain\UserGroup;
 use App\Acl\Domain\UserGroupRepository;
 use App\Audit\Application\AuditFacade;
@@ -20,14 +20,20 @@ use Symfony\Component\Uid\Uuid;
  *
  * Carries the same escalation ceiling as SetRolePermissionsService, for the same reason: every
  * member inherits whatever is attached here, so a caller who could attach ROLE_SUPER_ADMIN to
- * a group they belong to would be promoting themselves by a different route.
+ * a group they belong to would be promoting themselves by a different route. The ceiling is
+ * PrivilegeCeilingService, shared with the other routes to the same privilege (ADR-0047).
+ *
+ * Taking ROLE_SUPER_ADMIN OFF a group is the same act in reverse: it needs a super administrator,
+ * and it may not strip the last active one.
  */
 final readonly class SetGroupRolesService
 {
     public function __construct(
         private UserGroupRepository $groups,
         private RoleRepository $roles,
-        private AclFacade $acl,
+        private SubjectRepository $subjects,
+        private PrivilegeCeilingService $ceiling,
+        private LastSuperAdminGuardService $lastSuperAdmin,
         private InvalidateAclCachesService $invalidate,
         private AuditFacade $audit,
         private EntityManagerInterface $em,
@@ -53,9 +59,11 @@ final readonly class SetGroupRolesService
                 throw AclException::noSuchRole($name);
             }
 
-            $this->refuseEscalation($role, $changedBy);
+            $this->ceiling->refuseRole($role, $changedBy);
             $wanted[] = $role;
         }
+
+        $this->refuseDroppingSuperAdmin($group, $wanted, $changedBy);
 
         // Invalidate against the membership as it stands now, before the roles change: the
         // people affected are the current members either way.
@@ -80,18 +88,19 @@ final readonly class SetGroupRolesService
     }
 
     /**
-     * A role may only be attached by someone who already holds everything it carries.
+     * @param list<Role> $wanted
      */
-    private function refuseEscalation(Role $role, Uuid $changedBy): void
+    private function refuseDroppingSuperAdmin(UserGroup $group, array $wanted, Uuid $changedBy): void
     {
-        if (Role::SUPER_ADMIN === $role->name() && !$this->acl->isGranted($changedBy, 'permission.grant')) {
-            throw AclException::cannotGrantWhatYouDoNotHold($role->name());
-        }
+        $kept = array_map(static fn (Role $role): string => $role->name(), $wanted);
 
-        foreach ($role->permissions() as $permission) {
-            if (!$this->acl->isGranted($changedBy, $permission->name())) {
-                throw AclException::cannotGrantWhatYouDoNotHold($permission->name());
+        foreach ($group->roles() as $existing) {
+            if (Role::SUPER_ADMIN !== $existing->name() || \in_array(Role::SUPER_ADMIN, $kept, true)) {
+                continue;
             }
+
+            $this->ceiling->refuseRole($existing, $changedBy);
+            $this->lastSuperAdmin->refuseLosingGroup($group, $this->subjects->memberIdsOf($group));
         }
     }
 }

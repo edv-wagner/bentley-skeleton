@@ -39,7 +39,15 @@ On an endpoint:
 ```
 
 With `subject:` it is an object-level check and the resolver walks the tiers
-(object → ACL parents → class-level → RBAC). Without it, it is a class-level check.
+(object → ACL parents → class-level → RBAC). Without it, it is a **role-only** check: the
+resolver is asked "does any of this user's roles carry the permission?" and no ACL entry is
+consulted, so an object-level or class-level deny does not apply. Pass the object whenever the
+endpoint acts on one record whose entries should count.
+
+`#[IsGranted]` can only take a subject the request already carries. When the object has to be
+loaded first (a `{id}` path segment), do it in the service and ask the facade, which walks the
+tiers (`AclFacade::isGranted($actor, 'user.update', $user)`), and refuse as "no such record"
+so a hidden record is not confirmed to exist. `LoadAdministeredUserService` is the example.
 
 For a collection:
 

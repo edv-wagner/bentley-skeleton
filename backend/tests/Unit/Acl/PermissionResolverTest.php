@@ -302,6 +302,30 @@ final class PermissionResolverTest extends TestCase
         self::assertTrue($this->resolver->isGranted($this->userId, self::PERMISSION));
     }
 
+    /**
+     * What a subject-less `#[IsGranted]` does and does not ask (INV-19, ADR-0047).
+     *
+     * With no resource there is no class to look entries up by, so the question is "does a role
+     * carry this permission?" and nothing else: a class-level deny is not consulted. A class name
+     * or an object asks the full question, and the deny wins. This is why single-account admin
+     * endpoints load the account and pass it to the resolver rather than relying on the
+     * attribute alone, and why the cookbook says a missing subject means "role-only".
+     */
+    public function testAClassLevelDenyIsIgnoredWithoutAResourceButHonouredWithOne(): void
+    {
+        $role = new Role('ROLE_EDITOR', $this->clock->now());
+        $this->roles->withRole($role, self::PERMISSION);
+        $this->subjects->define(new SubjectSet($this->userId, roleIds: [$role->id()], roleNames: [$role->name()]));
+        $this->grant(AclSubjectType::User, $this->userId, null, AclEffect::Deny);
+
+        self::assertTrue(
+            $this->resolver->isGranted($this->userId, self::PERMISSION),
+            'No resource means a role-only check: a class-level deny is not consulted.',
+        );
+        self::assertFalse($this->resolver->isGranted($this->userId, self::PERMISSION, Note::class));
+        self::assertFalse($this->resolver->isGranted($this->userId, self::PERMISSION, new Note()));
+    }
+
     // ---------------------------------------------------------------- super admin
 
     public function testSuperAdminBypassesEverythingIncludingAnExplicitDeny(): void
