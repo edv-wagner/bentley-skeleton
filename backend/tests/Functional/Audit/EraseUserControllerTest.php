@@ -50,6 +50,32 @@ final class EraseUserControllerTest extends ApiTestCase
         self::assertNotSame($originalUsername, $erased->username());
     }
 
+    /**
+     * The erasure event used to name the account that was erased as its actor, and carry the
+     * administrator's address and user agent: the one person the record could not point at was the
+     * one who pressed the button.
+     */
+    public function testTheErasureEventNamesTheAdministratorAsActorAndTheAccountAsSubject(): void
+    {
+        $target = $this->createUser('target');
+        $eraser = $this->eraser();
+        $this->logIn($eraser);
+
+        $this->json('DELETE', $this->url($target), [], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $rows = $this->em->getConnection()->fetchAllAssociative(
+            "SELECT actor_id, payload->>'subjectId' AS subject FROM security_event WHERE type = 'gdpr_erasure_requested' AND (actor_id = :target OR payload->>'subjectId' = :target)",
+            ['target' => $target->id()->toRfc4122()],
+        );
+
+        self::assertSame(
+            [['actor_id' => $eraser->id()->toRfc4122(), 'subject' => $target->id()->toRfc4122()]],
+            $rows,
+            'the administrator is the actor, the erased account is the subject',
+        );
+    }
+
     public function testItRefusesToEraseYourOwnAccount(): void
     {
         $eraser = $this->eraser();

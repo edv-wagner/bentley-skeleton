@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Functional\Account;
 
 use App\Account\Domain\AccountException;
+use App\Api\Account\DisableTwoFactorController;
 use App\Api\Account\LoginController;
 use App\Api\Account\UseTwoFactorRecoveryController;
 use App\Api\Account\VerifyTwoFactorController;
@@ -332,6 +333,36 @@ final class CredentialGuessingLimitsTest extends KernelTestCase
         }
 
         self::assertTrue($this->refused(EraseMyAccountController::class, $address), 'a sixth erasure request in the hour is refused');
+    }
+
+    /**
+     * Removing the second factor and erasing the account ask for the password and a code
+     * (ADR-0052), so they are a place to guess both. What limits the guessing is that the budget
+     * is charged for every request, and a request the controller answers with a refusal still
+     * costs one.
+     */
+    public function testRefusedReauthenticationAttemptsStillSpendTheBudget(): void
+    {
+        $this->signInAs(Uuid::v7());
+        $address = $this->address();
+
+        for ($i = 0; $i < 10; ++$i) {
+            self::assertFalse($this->refused(DisableTwoFactorController::class, $address, answered: Response::HTTP_FORBIDDEN), 'disable '.$i);
+        }
+
+        self::assertTrue($this->refused(DisableTwoFactorController::class, $address, answered: Response::HTTP_FORBIDDEN), 'an eleventh attempt in the hour is refused');
+    }
+
+    public function testRefusedErasureAttemptsStillSpendTheBudget(): void
+    {
+        $this->signInAs(Uuid::v7());
+        $address = $this->address();
+
+        for ($i = 0; $i < 5; ++$i) {
+            self::assertFalse($this->refused(EraseMyAccountController::class, $address, answered: Response::HTTP_FORBIDDEN), 'erase '.$i);
+        }
+
+        self::assertTrue($this->refused(EraseMyAccountController::class, $address, answered: Response::HTTP_FORBIDDEN), 'a sixth attempt in the hour is refused');
     }
 
     // ------------------------------------------------------------------ helpers

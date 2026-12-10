@@ -66,6 +66,6 @@ final readonly class EraseUserService
         $this->acl->refuseActingOn($erasedBy, $userId);
         $this->acl->refuseDeactivatingLastSuperAdmin($userId);
 
-        return ($this->erase)($userId);
+        return ($this->erase)($userId, $erasedBy);
     }
 }

@@ -41,7 +41,7 @@ final readonly class UpdateGroupController
         #[MapRequestPayload]
         UpdateGroupRequest $request,
     ): JsonResponse {
-        $result = ($this->updateGroup)(Uuid::fromString($id), $request->name, $request->description);
+        $result = ($this->updateGroup)(Uuid::fromString($id), $request->name, $request->description, $actor->id());
 
         return new JsonResponse(UpdateGroupResponse::from($result));
     }

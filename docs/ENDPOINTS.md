@@ -12,7 +12,7 @@ a build failure (INV-11), so it should never appear here.
 
 | Method | Path | Permission | Request DTO | Controller |
 |---|---|---|---|---|
-| DELETE | `/api/v1/account/mfa` | `account.update` | — | `DisableTwoFactorController` |
+| DELETE | `/api/v1/account/mfa` | `account.update` | `ReauthenticationRequest` | `DisableTwoFactorController` |
 | POST | `/api/v1/account/mfa/confirm` | `account.update` | `ConfirmTwoFactorRequest` | `ConfirmTwoFactorController` |
 | POST | `/api/v1/account/mfa/enrol` | `account.update` | — | `EnrolTwoFactorController` |
 | GET | `/api/v1/admin/audit-events` | `audit.read` | — | `ListSecurityEventsController` |
@@ -50,7 +50,7 @@ a build failure (INV-11), so it should never appear here.
 | POST | `/api/v1/auth/mfa/verify` | `MFA_PENDING` | `VerifyTwoFactorRequest` | `VerifyTwoFactorController` |
 | POST | `/api/v1/auth/refresh` | _public_ | — | `RefreshController` |
 | GET | `/api/v1/auth/sessions` | `account.read` | — | `ListSessionsController` |
-| DELETE | `/api/v1/me` | `account.delete` | — | `EraseMyAccountController` |
+| DELETE | `/api/v1/me` | `account.delete` | `ReauthenticationRequest` | `EraseMyAccountController` |
 | POST | `/api/v1/me/export` | `account.export` | — | `ExportMyDataController` |
 | GET | `/health/disposable` | _public_ | — | `CheckDisposableDatabaseController` |
 | GET | `/health/live` | _public_ | — | `LivenessController` |

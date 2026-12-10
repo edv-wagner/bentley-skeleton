@@ -11,8 +11,10 @@ use Symfony\Component\Uid\Uuid;
 /**
  * One single-use MFA recovery code for a user (ADR-0026).
  *
- * Stored as a SHA-256 hash, never plaintext: a recovery code is a bearer secret like a refresh
- * token — whoever holds it can spend it — so a database dump must not hand over the live codes.
+ * Stored as a hash, never plaintext: a recovery code is a bearer secret like a refresh token,
+ * whoever holds it can spend it, so a database dump must not hand over the live codes. Unlike a
+ * refresh token it has only ten digits, so the hash must be keyed (`hashScheme`, ADR-0052): an
+ * unkeyed one can be searched exhaustively from the dump alone.
  * Burned on use (`usedAt`), and the plaintext is shown to the user exactly once, at enrollment.
  */
 #[ORM\Entity]
@@ -35,6 +37,8 @@ class MfaRecoveryCode
         private User $user,
         #[ORM\Column(type: 'datetime_immutable')]
         private DateTimeImmutable $createdAt,
+        #[ORM\Column(type: 'string', length: 16, enumType: RecoveryCodeHashScheme::class, options: ['default' => 'sha256'])]
+        private RecoveryCodeHashScheme $hashScheme,
     ) {
         $this->id = Uuid::v7();
     }
@@ -42,6 +46,11 @@ class MfaRecoveryCode
     public function codeHash(): string
     {
         return $this->codeHash;
+    }
+
+    public function hashScheme(): RecoveryCodeHashScheme
+    {
+        return $this->hashScheme;
     }
 
     public function isUsed(): bool

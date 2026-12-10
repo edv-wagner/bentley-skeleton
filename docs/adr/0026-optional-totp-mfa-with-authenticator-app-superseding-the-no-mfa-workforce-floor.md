@@ -1,6 +1,6 @@
 # 0026. Optional TOTP MFA with authenticator app, superseding the no-MFA workforce floor
 
-- **Status:** accepted
+- **Status:** accepted (recovery-code storage and what disabling the factor needs amended by ADR-0052)
 - **Date:** 2026-08-24
 - **Deciders:**
 - **Supersedes:** 0024 (workforce identity, no MFA) — only its "no MFA" half. 0024's

@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Account;
 
+use App\Account\Application\RecoveryCodeHasher;
 use App\Account\Application\Service\RevokeAllSessionsService;
 use App\Account\Application\Service\RotateRefreshTokenService;
 use App\Account\Application\Service\SignInService;
 use App\Account\Application\Service\UseTwoFactorRecoveryService;
 use App\Account\Domain\MfaRecoveryCode;
+use App\Account\Domain\RecoveryCodeHashScheme;
 use App\Account\Domain\User;
 use App\Shared\Domain\Clock;
 use App\Shared\Domain\TokenHash;
@@ -108,7 +110,7 @@ final class SessionChangesHoldTheAccountLockTest extends KernelTestCase
         $user = $this->user();
         $managed = $this->em->find(User::class, $user->id());
         self::assertInstanceOf(User::class, $managed);
-        $this->em->persist(new MfaRecoveryCode(TokenHash::of('4815162342')->value, $managed, $this->clock->now()));
+        $this->em->persist(new MfaRecoveryCode(self::getContainer()->get(RecoveryCodeHasher::class)->keyed('4815162342'), $managed, $this->clock->now(), RecoveryCodeHashScheme::HmacSha256));
         $this->em->flush();
         $this->em->clear();
         $this->probeAt('/^UPDATE mfa_recovery_code/', $user);

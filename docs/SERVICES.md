@@ -23,6 +23,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `ChangePasswordService` | Changes the signed-in user's password after verifying the current one. |
 | `ChangeUserStatusService` | Moves a user account to a new administrative status. |
 | `CompleteSessionService` | Mints a full authenticated session for a user who just proved a factor. |
+| `ConfirmIdentityService` | Re-checks the signed-in user's current credentials before a change that cannot be undone. |
 | `ConfirmTwoFactorService` | Activates the provisional TOTP secret on a valid first code. |
 | `CreateUserService` | Creates a user account with a system-generated temporary password. |
 | `DescribeCurrentUserService` | Assembles the profile the signed-in user's own client needs. |
@@ -82,6 +83,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | Service | Responsibility |
 |---|---|
 | `AuditFacade` | Exposes the Audit context to other contexts as a single narrow surface. |
+| `EraseOwnAccountService` | Anonymises the caller's own account once they have re-confirmed their credentials. |
 | `ErasePersonalDataService` | Anonymises a person's account in response to an erasure request. |
 | `EraseUserService` | Anonymises another person's account at an administrator's request. |
 | `ExportPersonalDataService` | Assembles everything this system holds about one person. |

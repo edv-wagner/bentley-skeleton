@@ -164,6 +164,28 @@ final class RoleWriteControllerTest extends ApiTestCase
         self::assertSame('ROLE_DESCRIBABLE', $this->responseJson()['name'], 'the name is not editable');
     }
 
+    public function testEditingARoleIsAuditedWithItsActorAndWhatChanged(): void
+    {
+        $admin = $this->roleAdmin();
+        $this->logIn($admin);
+        $roleId = $this->createRole('ROLE_AUDITED_EDIT');
+
+        $this->json('PATCH', "/api/v1/admin/roles/{$roleId}", ['description' => 'Now explained'], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $payload = $this->em->getConnection()->fetchOne(
+            "SELECT payload FROM security_event WHERE actor_id = :actor AND payload->>'action' = 'update_role' ORDER BY id DESC LIMIT 1",
+            ['actor' => $admin->id()->toRfc4122()],
+        );
+        self::assertIsString($payload, 'editing a role recorded no security event for its actor');
+
+        /** @var array<string, mixed> $event */
+        $event = json_decode($payload, true, flags: \JSON_THROW_ON_ERROR);
+        self::assertSame('ROLE_AUDITED_EDIT', $event['role'] ?? null);
+        self::assertSame(['description' => null], $event['before'] ?? null);
+        self::assertSame(['description' => 'Now explained'], $event['after'] ?? null);
+    }
+
     private function createRole(string $name): string
     {
         $this->json('POST', '/api/v1/admin/roles', ['name' => $name], $this->csrfHeader());

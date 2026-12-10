@@ -236,8 +236,13 @@ services:
     # at the same indentation on purpose: in a folded block, a line indented further keeps its
     # line break, and this used to reach the shell as four separate commands — pg_dump ran
     # with no target and no password, and the backup never worked.
+    #
+    # `umask 077` first: the container runs as root with Docker's default umask, which wrote the
+    # dump 0644, readable by every local user who can reach ./backups. A dump holds every
+    # password hash, the encrypted TOTP secrets and the recovery-code hashes (ADR-0052).
     command:
       - >-
+        umask 077 &&
         PGPASSWORD="$$(cat /run/secrets/db_owner_password)"
         pg_dump --format=custom --compress=9
         --file=/backups/bentley-$$(date +%Y%m%dT%H%M%SZ).dump

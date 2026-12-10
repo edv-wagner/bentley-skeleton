@@ -70,18 +70,20 @@ final readonly class RateLimitSubscriber
             }
 
             // Consuming no tokens reads the budget without spending it. Such a limit accepts as long
-            // as at least one token is left; the spending happens when the request has failed.
-            $limit = $attribute->onlyFailures ? $limiter->consume(0) : $limiter->consume();
+            // as at least one token is left; the spending happens when the request has failed. It
+            // is listed for that charge here, and only a request that goes on reads the list.
+            if ($attribute->onlyFailures) {
+                $limit = $limiter->consume(0);
+                $chargeOnFailure[] = $limiter;
+            } else {
+                $limit = $limiter->consume();
+            }
 
             if ($this->isSpent($attribute, $limit)) {
                 $request->attributes->set(self::ATTRIBUTE, $limit);
                 $event->setController(fn (): JsonResponse => $this->refuse($limit, $request->getPathInfo()));
 
                 return;
-            }
-
-            if ($attribute->onlyFailures) {
-                $chargeOnFailure[] = $limiter;
             }
 
             $reported = $this->tighter($reported, $limit);

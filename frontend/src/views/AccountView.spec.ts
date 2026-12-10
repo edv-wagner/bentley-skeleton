@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import AccountView from './AccountView.vue'
 import { useAuthStore } from '@/stores/auth'
 import * as authApi from '@/api/auth'
+import { ApiError } from '@/api/problem'
 
 /**
  * The self-service enrollment flow (ADR-0026).
@@ -28,6 +29,9 @@ vi.mock('@/api/auth', () => ({
   enrolMfa: vi.fn(),
   confirmMfa: vi.fn(),
   disableMfa: vi.fn(),
+  eraseMyAccount: vi.fn(),
+  changePassword: vi.fn(),
+  exportMyData: vi.fn(),
   adminSetMfaRequired: vi.fn(),
   adminResetMfa: vi.fn(),
 }))
@@ -64,11 +68,22 @@ const OtpInputStub = defineComponent({
   template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" data-testid="otp" />',
 })
 
+// Renders what the real one does that matters here: the slot with the extra fields, and a confirm
+// button that stays disabled while the view says so.
 const ConfirmDialogStub = defineComponent({
   name: 'ConfirmDialog',
-  props: { open: { type: Boolean, default: false }, title: String, description: String, confirmLabel: String },
+  props: {
+    open: { type: Boolean, default: false },
+    title: String,
+    description: String,
+    confirmLabel: String,
+    confirmPhrase: String,
+    confirmDisabled: Boolean,
+    busy: Boolean,
+  },
   emits: ['update:open', 'confirm'],
-  template: '<div v-if="open"><slot /></div>',
+  template:
+    '<div v-if="open" :data-dialog="title"><slot /><button type="button" data-testid="dialog-confirm" :disabled="busy || confirmDisabled" @click="$emit(\'confirm\')">{{ confirmLabel }}</button></div>',
 })
 
 const stubs = {
@@ -184,5 +199,125 @@ describe('AccountView — two-factor enrollment', () => {
     // submitConfirm short-circuits on a too-short code without calling the API.
     expect(authApi.confirmMfa).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Geben Sie den sechsstelligen Code')
+  })
+})
+
+/**
+ * Turning off the second factor and erasing the account ask for the current password, and a code
+ * when a factor is enrolled (ADR-0052). A session alone is not proof that the person holding it
+ * owns the account.
+ */
+describe('AccountView — re-authentication', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let wrapper: any
+  let auth: ReturnType<typeof useAuthStore>
+
+  async function open(enrolled: boolean) {
+    vi.clearAllMocks()
+    setActivePinia(createPinia())
+
+    auth = useAuthStore()
+    auth.user = meFixture(enrolled)
+    vi.mocked(authApi.me).mockResolvedValue(meFixture(false))
+
+    const router = makeRouter()
+    await router.push('/')
+
+    wrapper = mount(AccountView, {
+      global: { plugins: [router], stubs },
+    })
+  }
+
+  afterEach(() => {
+    wrapper?.unmount()
+  })
+
+  const button = (text: string) => wrapper.findAll('button').find((b: { text: () => string }) => b.text().includes(text))
+  const confirm = () => wrapper.find('[data-testid="dialog-confirm"]')
+
+  it('asks for the password and a code before the second factor is turned off', async () => {
+    await open(true)
+    vi.mocked(authApi.disableMfa).mockResolvedValue(undefined)
+
+    await button('Deaktivieren')!.trigger('click')
+
+    expect(wrapper.find('#reauth-password').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="otp"]').exists()).toBe(true)
+    expect(confirm().attributes('disabled')).toBeDefined()
+
+    await wrapper.find('#reauth-password').setValue('current-password')
+    expect(confirm().attributes('disabled')).toBeDefined()
+
+    await wrapper.find('[data-testid="otp"]').setValue('123456')
+    expect(confirm().attributes('disabled')).toBeUndefined()
+
+    await confirm().trigger('click')
+    await flush()
+
+    expect(authApi.disableMfa).toHaveBeenCalledExactlyOnceWith('current-password', '123456')
+  })
+
+  it('keeps the dialog open and says so when the server refuses the credentials', async () => {
+    await open(true)
+    vi.mocked(authApi.disableMfa).mockRejectedValue(
+      new ApiError(
+        { type: 'about:blank', title: 'Forbidden', status: 403, detail: 'Das Passwort oder der Code stimmt nicht.' },
+        new Response(null, { status: 403 }),
+      ),
+    )
+
+    await button('Deaktivieren')!.trigger('click')
+    await wrapper.find('#reauth-password').setValue('wrong')
+    await wrapper.find('[data-testid="otp"]').setValue('123456')
+    await confirm().trigger('click')
+    await flush()
+
+    expect(wrapper.text()).toContain('Das Passwort oder der Code stimmt nicht.')
+    expect(confirm().exists()).toBe(true)
+  })
+
+  it('does not send the password of an earlier attempt into the next dialog', async () => {
+    await open(true)
+
+    await button('Deaktivieren')!.trigger('click')
+    await wrapper.find('#reauth-password').setValue('left-behind')
+    await wrapper.findComponent({ name: 'ConfirmDialog' }).vm.$emit('update:open', false)
+    await button('Deaktivieren')!.trigger('click')
+
+    expect((wrapper.find('#reauth-password').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('asks for the password, and no code, before erasing an account without a second factor', async () => {
+    await open(false)
+    vi.mocked(authApi.eraseMyAccount).mockResolvedValue({ erased: true, sessionsRevoked: 1 })
+
+    await wrapper.find('#confirm-erase').setValue('LÖSCHEN')
+    await button('Mein Konto löschen')!.trigger('click')
+
+    expect(wrapper.find('[data-testid="otp"]').exists()).toBe(false)
+    expect(confirm().attributes('disabled')).toBeDefined()
+
+    await wrapper.find('#reauth-password').setValue('current-password')
+    await confirm().trigger('click')
+    await flush()
+
+    expect(authApi.eraseMyAccount).toHaveBeenCalledExactlyOnceWith('current-password', undefined)
+  })
+
+  it('asks for a code too when a second factor is enrolled', async () => {
+    await open(true)
+    vi.mocked(authApi.eraseMyAccount).mockResolvedValue({ erased: true, sessionsRevoked: 1 })
+
+    await wrapper.find('#confirm-erase').setValue('LÖSCHEN')
+    await button('Mein Konto löschen')!.trigger('click')
+
+    await wrapper.find('#reauth-password').setValue('current-password')
+    expect(confirm().attributes('disabled')).toBeDefined()
+
+    await wrapper.find('[data-testid="otp"]').setValue('654321')
+    await confirm().trigger('click')
+    await flush()
+
+    expect(authApi.eraseMyAccount).toHaveBeenCalledExactlyOnceWith('current-password', '654321')
   })
 })

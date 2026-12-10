@@ -68,8 +68,16 @@ export const listSessions = () => api.get<{ sessions: Session[] }>('/api/v1/auth
 
 export const exportMyData = () => api.post<unknown>('/api/v1/me/export')
 
-export const eraseMyAccount = () =>
-  api.delete<{ erased: boolean; sessionsRevoked: number }>('/api/v1/me')
+/**
+ * Erase the signed-in user's own account (ADR-0052).
+ *
+ * The server asks for the current password again, and a code from the authenticator app when a
+ * second factor is enrolled. A session alone is not enough to destroy an account.
+ */
+export const eraseMyAccount = (password: string, code?: string) =>
+  api.delete<{ erased: boolean; sessionsRevoked: number }>('/api/v1/me', {
+    body: { password, ...(code ? { code } : {}) },
+  })
 
 // --- Zwei-Faktor-Authentifizierung (ADR-0026) -----------------------------------------------
 
@@ -102,8 +110,14 @@ export const enrolMfa = () => api.post<MfaEnrollment>('/api/v1/account/mfa/enrol
 export const confirmMfa = (code: string) =>
   api.post<{ recoveryCodes: string[] }>('/api/v1/account/mfa/confirm', { code })
 
-/** Remove the caller's own factor. The admin-enforced requirement is left untouched. */
-export const disableMfa = () => api.delete<void>('/api/v1/account/mfa')
+/**
+ * Remove the caller's own factor. The admin-enforced requirement is left untouched.
+ *
+ * Needs the current password and a fresh code from the factor being removed (ADR-0052): a stolen
+ * session must not be able to take away what protects the account.
+ */
+export const disableMfa = (password: string, code: string) =>
+  api.delete<void>('/api/v1/account/mfa', { body: { password, code } })
 
 /** An administrator enforces or lifts the MFA requirement on one user. Requires `user.update`. */
 export const adminSetMfaRequired = (userId: string, required: boolean) =>

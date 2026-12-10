@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Account\Application;
 
+use App\Account\Application\Service\ConfirmIdentityService;
 use App\Account\Application\Service\RevokeAllSessionsService;
+use App\Account\Domain\AccountException;
 use App\Account\Domain\RefreshTokenRepository;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
@@ -25,6 +27,7 @@ final readonly class AccountFacade
         private UserRepository $users,
         private RefreshTokenRepository $refreshTokens,
         private RevokeAllSessionsService $revokeAllSessions,
+        private ConfirmIdentityService $confirmIdentity,
     ) {
     }
 
@@ -61,6 +64,19 @@ final readonly class AccountFacade
     public function acceptsAccessToken(Uuid $userId, int $issuedAt): bool
     {
         return $this->users->findById($userId)?->acceptsTokenIssuedAt($issuedAt) ?? false;
+    }
+
+    /**
+     * Ask the signed-in user to prove who they are again, before something that cannot be undone.
+     *
+     * Their current password and, when a second factor is enrolled, a fresh code from it. Called
+     * by GDPR self-erasure, which is Audit's to carry out and Account's to authenticate.
+     *
+     * @throws AccountException when either is missing or wrong
+     */
+    public function confirmIdentity(Uuid $userId, string $password, ?string $code): void
+    {
+        ($this->confirmIdentity)($userId, $password, $code);
     }
 
     public function exists(Uuid $userId): bool

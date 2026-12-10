@@ -289,11 +289,13 @@ final class TwoFactorFlowTest extends ApiTestCase
     public function testSelfDisableRemovesTheFactorAndRestoresPasswordOnlyLogin(): void
     {
         $user = $this->createUser('disable');
-        $this->enrolAndConfirm($user);
+        ['secret' => $secret] = $this->enrolAndConfirm($user);
 
         // The access token from the pre-MFA login is still valid for its short life, so the
-        // caller can disable the factor in the same session that enrolled it.
-        $this->json('DELETE', '/api/v1/account/mfa', [], $this->csrfHeader());
+        // caller can disable the factor in the same session that enrolled it. Disabling asks for
+        // the password and a code from the factor (ADR-0052), a step after the enrolment's.
+        $this->nextTimeStep();
+        $this->json('DELETE', '/api/v1/account/mfa', ['password' => self::PASSWORD, 'code' => $this->totpCode($secret)], $this->csrfHeader());
         self::assertResponseStatusCodeSame(204);
 
         $reloaded = $this->reload($user);

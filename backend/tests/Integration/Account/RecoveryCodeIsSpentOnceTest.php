@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Account;
 
+use App\Account\Application\RecoveryCodeHasher;
 use App\Account\Application\Service\UseTwoFactorRecoveryService;
 use App\Account\Domain\AccountException;
 use App\Account\Domain\MfaRecoveryCode;
+use App\Account\Domain\RecoveryCodeHashScheme;
 use App\Account\Domain\User;
 use App\Shared\Domain\Clock;
 use App\Shared\Domain\TokenHash;
@@ -35,6 +37,7 @@ final class RecoveryCodeIsSpentOnceTest extends KernelTestCase
     private EntityManagerInterface $em;
     private Clock $clock;
     private UseTwoFactorRecoveryService $useRecoveryCode;
+    private RecoveryCodeHasher $hasher;
 
     protected function setUp(): void
     {
@@ -44,6 +47,7 @@ final class RecoveryCodeIsSpentOnceTest extends KernelTestCase
         $this->em = $container->get(EntityManagerInterface::class);
         $this->clock = $container->get(Clock::class);
         $this->useRecoveryCode = $container->get(UseTwoFactorRecoveryService::class);
+        $this->hasher = $container->get(RecoveryCodeHasher::class);
     }
 
     protected function tearDown(): void
@@ -63,7 +67,7 @@ final class RecoveryCodeIsSpentOnceTest extends KernelTestCase
         $window = RaceWindow::beforeStatement('/^UPDATE mfa_recovery_code/', function () use ($user): void {
             $this->em->getConnection()->executeStatement(
                 'UPDATE mfa_recovery_code SET used_at = :now WHERE user_id = :user AND code_hash = :hash',
-                ['now' => $this->now(), 'user' => $user->id()->toRfc4122(), 'hash' => TokenHash::of(self::CODE)->value],
+                ['now' => $this->now(), 'user' => $user->id()->toRfc4122(), 'hash' => $this->hasher->keyed(self::CODE)],
             );
             $this->commitASession($user);
         });
@@ -154,7 +158,7 @@ final class RecoveryCodeIsSpentOnceTest extends KernelTestCase
         $user->confirmTotpEnrollment();
 
         $this->em->persist($user);
-        $this->em->persist(new MfaRecoveryCode(TokenHash::of(self::CODE)->value, $user, $this->clock->now()));
+        $this->em->persist(new MfaRecoveryCode($this->hasher->keyed(self::CODE), $user, $this->clock->now(), RecoveryCodeHashScheme::HmacSha256));
         $this->em->flush();
         // A request starts with an empty identity map: the service reads the code itself.
         $this->em->clear();

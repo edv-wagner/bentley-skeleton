@@ -39,9 +39,16 @@ final readonly class ErasePersonalDataService
      * Deleting the row outright would also cascade the refresh tokens and role assignments
      * away, silently destroying the evidence of any incident involving that account.
      *
+     * @param Uuid|null $erasedBy the administrator who erased the account, or null when its owner did.
+     *                            The event names whoever pressed the button as its actor, and the
+     *                            account as its subject, as the other administrator actions do: the
+     *                            request context the trail attaches is the actor's, and filing it
+     *                            under the erased account hands an administrator's address to the
+     *                            very record that is about to stop identifying anyone.
+     *
      * @return array{erased: bool, sessionsRevoked: int}
      */
-    public function __invoke(Uuid $userId): array
+    public function __invoke(Uuid $userId, ?Uuid $erasedBy = null): array
     {
         $user = $this->accounts->findById($userId);
 
@@ -54,14 +61,19 @@ final readonly class ErasePersonalDataService
 
         // Recorded BEFORE the erasure: afterwards there is deliberately no way to tie the
         // request back to who made it.
-        ($this->recordEvent)(SecurityEventType::GdprErasureRequested, $userId);
+        ($this->recordEvent)(SecurityEventType::GdprErasureRequested, $erasedBy ?? $userId, [
+            'subjectId' => $userId->toRfc4122(),
+        ]);
 
-        $this->em->wrapInTransaction(function () use ($user, $userId, $now, &$revoked): void {
+        $this->em->wrapInTransaction(function () use ($user, $userId, $erasedBy, $now, &$revoked): void {
             // Through the facade: revoking sessions is Account's business (INV-02).
-            $revoked = $this->accounts->revokeAllSessions($userId);
+            $revoked = $this->accounts->revokeAllSessions($userId, $erasedBy);
 
+            // The colon is outside the characters a username may contain (the create and update
+            // requests allow letters, digits, dot, underscore and hyphen), so nobody can register
+            // this name in advance and make the erasure fail on the unique constraint.
             $user->anonymise(
-                \sprintf('erased-%s', $userId->toRfc4122()),
+                \sprintf('erased:%s', $userId->toRfc4122()),
                 $now,
             );
 

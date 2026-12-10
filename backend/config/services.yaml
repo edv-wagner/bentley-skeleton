@@ -138,6 +138,12 @@ services:
         arguments:
             $keyBase64: '%env(TOTP_SECRET_KEY)%'
 
+    # The recovery-code HMAC key is derived from the same secret (ADR-0052), so there is nothing
+    # more to provision. The prod override below reads it from the mounted file, like the box.
+    App\Account\Application\RecoveryCodeHasher:
+        arguments:
+            $keyBase64: '%env(TOTP_SECRET_KEY)%'
+
     App\Account\Infrastructure\Security\OtpTotp:
         arguments:
             $issuer: '%app.name%'
@@ -245,6 +251,10 @@ services:
 when@prod:
     services:
         App\Shared\Infrastructure\Security\SodiumSecretBox:
+            arguments:
+                $keyBase64: '%env(trim:file:TOTP_SECRET_KEY_FILE)%'
+
+        App\Account\Application\RecoveryCodeHasher:
             arguments:
                 $keyBase64: '%env(trim:file:TOTP_SECRET_KEY_FILE)%'
 

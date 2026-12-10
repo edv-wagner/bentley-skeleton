@@ -23,9 +23,14 @@ interface MfaRecoveryCodeRepository
      * recovery code is globally unique, but the caller is identified by the challenge token's
      * `sub`, so a code that belongs to a different user must never be spendable against it.
      *
+     * A presented code is hashed both ways, and each hash only matches a row stored under its own
+     * scheme (ADR-0052): the keyed one a new code is stored under, and the plain SHA-256 that
+     * codes minted earlier still carry. Without the scheme condition a stored legacy hash, which
+     * anyone who reads the table has, would also open a row that is supposed to need the key.
+     *
      * The only place a presented code is matched against what is stored.
      *
      * @return bool whether THIS call spent the code
      */
-    public function spend(Uuid $userId, string $codeHash, DateTimeImmutable $now): bool;
+    public function spend(Uuid $userId, string $keyedHash, string $legacyHash, DateTimeImmutable $now): bool;
 }
