@@ -47,6 +47,14 @@ interface UserRepository
     public function lockUntil(Uuid $id, DateTimeImmutable $until): void;
 
     /**
+     * Lift the account-wide lock and start its failure counts again from nothing.
+     *
+     * What an administrator does when an owner is locked out. The per-source locks are the
+     * {@see LoginFailureRepository}'s.
+     */
+    public function clearLock(Uuid $id): void;
+
+    /**
      * Record that a code for TOTP time step `$step` was accepted, if no code for this step or a
      * later one has been.
      *

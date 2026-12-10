@@ -40,10 +40,21 @@ export function usePaginatedResource<T>(
    */
   let requestId = 0
 
-  async function load(): Promise<void> {
+  /**
+   * Read the page again.
+   *
+   * `quiet` is the reload after a refused action: no loading state (the rows stay where they
+   * are while the answer is on its way), and a failure keeps what is on screen instead of
+   * replacing it with an error. A hiccup while checking whether a row is still true must not
+   * blank a list that was fine a moment ago.
+   */
+  async function fetchPage(quiet: boolean): Promise<void> {
     const current = ++requestId
-    loading.value = true
-    error.value = null
+
+    if (!quiet) {
+      loading.value = true
+      error.value = null
+    }
 
     try {
       const result = await fetcher({ page: page.value, perPage: perPage.value })
@@ -54,8 +65,9 @@ export function usePaginatedResource<T>(
 
       items.value = result.items
       total.value = result.total
+      error.value = null
     } catch (caught) {
-      if (current === requestId) {
+      if (current === requestId && !quiet) {
         error.value = caught
         items.value = []
         total.value = 0
@@ -66,6 +78,11 @@ export function usePaginatedResource<T>(
       }
     }
   }
+
+  const load = (): Promise<void> => fetchPage(false)
+
+  /** The read after a refused write: see {@link fetchPage}. */
+  const reload = (): Promise<void> => fetchPage(true)
 
   watch(page, () => void load())
 
@@ -87,5 +104,5 @@ export function usePaginatedResource<T>(
     { deep: true },
   )
 
-  return { items, page, perPage, total, loading, error, load, refresh: load }
+  return { items, page, perPage, total, loading, error, load, reload, refresh: load }
 }

@@ -163,6 +163,7 @@ under-weights and that matter most for a JSON API:
 | Username | `user.username` (citext) | Until erasure; replaced with a placeholder on anonymisation |
 | Password hash | `user.password_hash` | Until erasure; cleared on anonymisation |
 | Session metadata (IP, user agent) | `refresh_token` | Until the token expires or is revoked |
+| Failed sign-ins per account and source | `login_failure` (a digest of the address, not the address) | Until that source signs in, or 24 hours after its last failure while not locked (`app:gdpr:purge`, ADR-0054) |
 | Security events | `security_event` | Retention policy; append-only, never edited |
 | Audit entity history | `*_audit` tables | Retention policy — **currently disabled**, see ADR-0017 |
 

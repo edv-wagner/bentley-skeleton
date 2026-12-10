@@ -22,6 +22,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `BootstrapAdministratorService` | Creates the first administrator account on an installation that has none. |
 | `ChangePasswordService` | Changes the signed-in user's password after verifying the current one. |
 | `ChangeUserStatusService` | Moves a user account to a new administrative status. |
+| `ClearSignInLocksService` | Lifts every sign-in lock on one account, whichever source address it came from. |
 | `CompleteSessionService` | Mints a full authenticated session for a user who just proved a factor. |
 | `ConfirmIdentityService` | Re-checks the signed-in user's current credentials before a change that cannot be undone. |
 | `ConfirmTwoFactorService` | Activates the provisional TOTP secret on a valid first code. |
@@ -35,6 +36,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `ListUsersService` | Lists the user accounts a caller is permitted to read. |
 | `LoadAdministeredUserService` | Loads the account an administrator acts on, refusing when the administrator may not act on it. |
 | `MintRecoveryCodesService` | Mints a fresh set of single-use recovery codes for a user. |
+| `PurgeExpiredLoginFailuresService` | Removes the per-source failed sign-in counts whose last failure is older than the retention period. |
 | `RecordFailedSignInService` | Counts a failed sign-in against its source address, locking the source or the account at the limit. |
 | `RefreshSessionService` | Exchanges a valid refresh token for a fresh session. |
 | `ResetUserPasswordService` | Resets a user's password to a new system-generated temporary password. |

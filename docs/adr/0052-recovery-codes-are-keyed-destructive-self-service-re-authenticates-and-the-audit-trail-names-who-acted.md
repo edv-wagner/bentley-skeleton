@@ -1,6 +1,6 @@
 # 0052. Recovery codes are keyed, destructive self-service re-authenticates, and the audit trail names who acted
 
-- **Status:** accepted
+- **Status:** accepted (the unrecorded failed re-authentication is done in ADR-0054)
 - **Date:** 2026-12-10
 - **Deciders:** Sebastian Wagner
 

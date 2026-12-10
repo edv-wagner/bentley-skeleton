@@ -20,7 +20,7 @@ final readonly class PurgeExpiredDataService
     }
 
     /**
-     * Deletes expired TOKENS only.
+     * Deletes expired tokens and quiet sign-in failure counts only.
      *
      * Note what is absent: `security_event`. Those rows are append-only and the application's
      * database role cannot delete them (ADR-0012) — deliberately, because a retention job with
@@ -31,7 +31,11 @@ final readonly class PurgeExpiredDataService
      * Expired tokens carry an IP address and a user agent, so purging them is a genuine
      * data-minimisation obligation and not just housekeeping.
      *
-     * @return array{refreshTokens: int}
+     * Login-failure counts go with them, on a retention of their own (a day after the last failure,
+     * ADR-0054): `$before` is the tokens' cutoff and does not move it, because a count that is
+     * kept for a month is a lock that outlives its reason.
+     *
+     * @return array{refreshTokens: int, loginFailures: int}
      */
     public function __invoke(?DateTimeImmutable $before = null): array
     {
@@ -40,6 +44,8 @@ final readonly class PurgeExpiredDataService
         $cutoff = $before ?? $this->clock->now()->modify('-30 days');
 
         // Through the facade: the tokens belong to Account (INV-02).
-        return $this->accounts->purgeExpiredTokens($cutoff);
+        return $this->accounts->purgeExpiredTokens($cutoff) + [
+            'loginFailures' => $this->accounts->purgeExpiredLoginFailures(),
+        ];
     }
 }

@@ -30,11 +30,12 @@ final readonly class StartSessionService
      * A fresh login starts its own family, so revoking a compromised chain never signs the
      * user out of their other devices.
      *
-     * @param list<string> $amr how the session authenticated (ADR-0026); ['totp'] after MFA
+     * @param list<string> $amr       how the session authenticated (ADR-0026); ['totp'] after MFA
+     * @param string       $csrfToken the CSRF token handed out with this session; only its hash is kept (ADR-0054)
      *
      * @return array{token: RefreshToken, plaintext: string}
      */
-    public function __invoke(User $user, ?string $ipAddress, ?string $userAgent, array $amr = []): array
+    public function __invoke(User $user, ?string $ipAddress, ?string $userAgent, string $csrfToken, array $amr = []): array
     {
         $now = $this->clock->now();
         $plaintext = $this->secrets->generate();
@@ -47,6 +48,7 @@ final readonly class StartSessionService
             ipAddress: $ipAddress,
             userAgent: $userAgent,
             amr: $amr,
+            csrfHash: TokenHash::of($csrfToken)->value,
         );
 
         $this->tokens->save($token);

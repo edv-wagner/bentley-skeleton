@@ -18,8 +18,8 @@ namespace App\Api\Account\Response;
 final readonly class DescribeUserResponse
 {
     /**
-     * @param array{failedLoginCount: int, lockedUntil: string|null, passwordChangedAt: string, mfaEnrolled: bool, mfaRequired: bool} $security
-     * @param array{roles: list<string>, groups: list<string>, effectivePermissions: list<string>}                                    $access
+     * @param array{failedLoginCount: int, lockedUntil: string|null, sourceLocks: list<array{source: string, failedCount: int, lockedUntil: string}>, passwordChangedAt: string, mfaEnrolled: bool, mfaRequired: bool} $security
+     * @param array{roles: list<string>, groups: list<string>, effectivePermissions: list<string>}                                                                                                                     $access
      */
     private function __construct(
         public string $id,
@@ -41,6 +41,7 @@ final readonly class DescribeUserResponse
      * @param array{
      *     id: string, username: string, status: string,
      *     failedLoginCount: int, lockedUntil: string|null, passwordChangedAt: string,
+     *     sourceLocks: list<array{source: string, failedCount: int, lockedUntil: string}>,
      *     createdAt: string, aclVersion: int,
      *     roles: list<string>, groups: list<string>, effectivePermissions: list<string>,
      *     mfaEnrolled: bool, mfaRequired: bool
@@ -57,6 +58,7 @@ final readonly class DescribeUserResponse
             [
                 'failedLoginCount' => $profile['failedLoginCount'],
                 'lockedUntil' => $profile['lockedUntil'],
+                'sourceLocks' => $profile['sourceLocks'],
                 'passwordChangedAt' => $profile['passwordChangedAt'],
                 'mfaEnrolled' => $profile['mfaEnrolled'],
                 'mfaRequired' => $profile['mfaRequired'],

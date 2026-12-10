@@ -89,7 +89,7 @@ final class SessionChangesHoldTheAccountLockTest extends KernelTestCase
         ['user' => $user, 'plaintext' => $plaintext] = $this->sessionOf($this->user());
         $this->probeAt('/^UPDATE refresh_token SET used_at/', $user);
 
-        (self::getContainer()->get(RotateRefreshTokenService::class))($plaintext, '203.0.113.9', 'phpunit');
+        (self::getContainer()->get(RotateRefreshTokenService::class))($plaintext, '', '203.0.113.9', 'phpunit');
 
         $this->assertHeld();
     }

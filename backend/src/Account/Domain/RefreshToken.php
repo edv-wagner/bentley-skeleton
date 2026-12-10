@@ -25,6 +25,10 @@ use Symfony\Component\Uid\Uuid;
  * trips the alarm — which is why the SPA's fetch wrapper does single-flight refresh.
  *
  * The token value itself is never stored; only its hash (see TokenHash).
+ *
+ * Each token also carries a hash of the CSRF token handed out with it (ADR-0054). The double-submit
+ * check proves the header equals the cookie, and a party that can plant cookies can make any pair
+ * equal; the hash is what says whether the pair belongs to THIS family. It rotates with the token.
  */
 #[ORM\Entity]
 #[ORM\Table(name: 'refresh_token')]
@@ -85,6 +89,13 @@ class RefreshToken
         private ?string $ipAddress = null,
         ?string $userAgent = null,
         array $amr = [],
+        /**
+         * SHA-256 of the CSRF token issued with this token; null only on a row written before
+         * the binding existed (ADR-0054), which accepts whatever it is shown once and then
+         * hands its successor a binding.
+         */
+        #[ORM\Column(type: 'string', length: 64, nullable: true)]
+        private ?string $csrfHash = null,
     ) {
         $this->id = Uuid::v7();
         // A token with no parent starts its own family: this is a fresh login.
@@ -138,6 +149,18 @@ class RefreshToken
     public function matchesHash(string $tokenHash): bool
     {
         return hash_equals($this->tokenHash, $tokenHash);
+    }
+
+    /**
+     * Was the CSRF token whose hash this is the one issued with this token?
+     *
+     * A token with no recorded hash predates the binding and cannot say, so it is not refused:
+     * refusing it would sign out every session on deploy, and the window closes by itself within
+     * the 30 days such a token can live. Every token minted since carries a hash.
+     */
+    public function acceptsCsrfHash(string $csrfHash): bool
+    {
+        return null === $this->csrfHash || hash_equals($this->csrfHash, $csrfHash);
     }
 
     public function isUsed(): bool

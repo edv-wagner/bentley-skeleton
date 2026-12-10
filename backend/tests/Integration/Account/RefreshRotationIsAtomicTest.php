@@ -113,7 +113,7 @@ final class RefreshRotationIsAtomicTest extends KernelTestCase
     {
         ['user' => $user, 'token' => $token, 'plaintext' => $plaintext] = $this->session();
 
-        $rotated = ($this->rotate)($plaintext, '203.0.113.9', 'phpunit');
+        $rotated = ($this->rotate)($plaintext, '', '203.0.113.9', 'phpunit');
 
         self::assertNotSame($plaintext, $rotated['plaintext']);
         self::assertSame($token->familyId()->toRfc4122(), $rotated['token']->familyId()->toRfc4122());
@@ -167,7 +167,7 @@ final class RefreshRotationIsAtomicTest extends KernelTestCase
     private function rotationIsRefused(string $plaintext): bool
     {
         try {
-            ($this->rotate)($plaintext, '203.0.113.9', 'phpunit');
+            ($this->rotate)($plaintext, '', '203.0.113.9', 'phpunit');
         } catch (AccountException) {
             return true;
         }

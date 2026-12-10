@@ -55,6 +55,12 @@ export interface AdminUserDetail {
   security: {
     failedLoginCount: number
     lockedUntil: string | null
+    /**
+     * The source addresses currently locked out of this account (ADR-0050, ADR-0054). `source` is
+     * only the first characters of the digest the server stores, never the address: enough to tell
+     * two locks apart and to quote one in a ticket.
+     */
+    sourceLocks: SourceLock[]
     passwordChangedAt: string
     /** Whether the user has a live TOTP factor (ADR-0026). Advisory; the enrol endpoint re-checks. */
     mfaEnrolled: boolean
@@ -70,6 +76,12 @@ export interface AdminUserDetail {
   }
 }
 
+export interface SourceLock {
+  source: string
+  failedCount: number
+  lockedUntil: string
+}
+
 export const describeUser = (id: string) =>
   api.get<AdminUserDetail>(`/api/v1/admin/users/${encodeURIComponent(id)}`)
 
@@ -78,6 +90,13 @@ export const updateUser = (id: string, username: string) =>
 
 export const revokeUserSessions = (id: string) =>
   api.post<{ sessionsRevoked: number }>(`/api/v1/admin/users/${encodeURIComponent(id)}/sessions/revoke`)
+
+/**
+ * Lift the account-wide lock and every per-source lock, and start the failure counts again.
+ * Reactivating a suspended account is `changeUserStatus` and leaves the locks alone.
+ */
+export const clearSignInLocks = (id: string) =>
+  api.delete<void>(`/api/v1/admin/users/${encodeURIComponent(id)}/sign-in-locks`)
 
 export interface CreatedUser {
   id: string

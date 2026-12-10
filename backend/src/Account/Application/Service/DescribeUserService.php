@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace App\Account\Application\Service;
 
 use App\Account\Domain\AccountException;
+use App\Account\Domain\LoginFailureRepository;
+use App\Account\Domain\SourceLock;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Acl\Application\AclFacade;
+use App\Shared\Domain\Clock;
 use DateTimeInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -24,9 +27,13 @@ use Symfony\Component\Uid\Uuid;
  */
 final readonly class DescribeUserService
 {
+    private const int MAX_SOURCE_LOCKS = 20;
+
     public function __construct(
         private UserRepository $users,
         private AclFacade $acl,
+        private LoginFailureRepository $failures,
+        private Clock $clock,
     ) {
     }
 
@@ -34,6 +41,7 @@ final readonly class DescribeUserService
      * @return array{
      *     id: string, username: string, status: string,
      *     failedLoginCount: int, lockedUntil: string|null, passwordChangedAt: string,
+     *     sourceLocks: list<array{source: string, failedCount: int, lockedUntil: string}>,
      *     createdAt: string, aclVersion: int,
      *     roles: list<string>, groups: list<string>, effectivePermissions: list<string>,
      *     mfaEnrolled: bool, mfaRequired: bool
@@ -55,6 +63,7 @@ final readonly class DescribeUserService
             'status' => $user->status()->value,
             'failedLoginCount' => $user->failedLoginCount(),
             'lockedUntil' => $user->lockedUntil()?->format(DateTimeInterface::ATOM),
+            'sourceLocks' => $this->sourceLocks($userId),
             'passwordChangedAt' => $user->passwordChangedAt()->format(DateTimeInterface::ATOM),
             'createdAt' => $user->createdAt()->format(DateTimeInterface::ATOM),
             // Exposed on purpose: it is what makes "a grant takes effect on the next request"
@@ -66,5 +75,24 @@ final readonly class DescribeUserService
             'mfaEnrolled' => $user->hasEnrolledTotp(),
             'mfaRequired' => $user->isMfaRequired(),
         ];
+    }
+
+    /**
+     * The sources locked out of this account now: a prefix of each stored digest, the count and
+     * the end of the lock, and never the address (ADR-0054). Capped, so an account that is being
+     * sprayed from thousands of sources does not turn the detail screen into a list of them.
+     *
+     * @return list<array{source: string, failedCount: int, lockedUntil: string}>
+     */
+    private function sourceLocks(Uuid $userId): array
+    {
+        return array_map(
+            static fn (SourceLock $lock): array => [
+                'source' => $lock->sourcePrefix,
+                'failedCount' => $lock->failedCount,
+                'lockedUntil' => $lock->lockedUntil->format(DateTimeInterface::ATOM),
+            ],
+            $this->failures->activeLocksOf($userId, $this->clock->now(), self::MAX_SOURCE_LOCKS),
+        );
     }
 }

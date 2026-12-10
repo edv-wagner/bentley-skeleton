@@ -228,6 +228,21 @@ Do this on a schedule, not after an incident. Restore-time surprises — a missi
 role that does not exist on the target, an ownership mismatch — are all discoverable in
 advance and none of them are discoverable from the dump alone.
 
+## Scheduled jobs
+
+The stack runs no scheduler: one command is meant to be run periodically, from the host, by
+whatever you use for that (cron, a systemd timer).
+
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml exec -T app php bin/console app:gdpr:purge
+```
+
+It removes refresh tokens that expired more than 30 days ago (`--before` moves that cutoff) and the
+per-source sign-in failure counts whose last failure is more than 24 hours old and that are not
+locked (ADR-0054). Both hold a session's or a source's address next to an account, so removing them
+is data minimisation. Once a day is plenty. Left unscheduled, nothing breaks; the tables only grow.
+It does not touch `security_event`, which the application role cannot delete from (ADR-0012).
+
 ## Rotating secrets
 
 Files in `docker/secrets/`, never committed (`.gitignore` covers them).

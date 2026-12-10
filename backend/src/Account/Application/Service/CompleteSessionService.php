@@ -48,7 +48,13 @@ final readonly class CompleteSessionService
         // Roles come from the Acl context through its facade (INV-02) — Account does not own
         // them and must not read acl tables directly.
         $roles = $this->acl->roleNamesOf($user->id());
-        $session = ($this->startSession)($user, $ipAddress, $userAgent, $amr);
+        // The double-submit CSRF value. Cookie auth means the browser attaches credentials
+        // to cross-site requests automatically; requiring this value in a header proves the
+        // request came from our own origin, since another site can send the cookie but not
+        // read it to set the header. The family remembers its hash, so a refresh can tell the
+        // token it issued from one somebody planted (ADR-0054).
+        $csrfToken = $this->secrets->generate(16);
+        $session = ($this->startSession)($user, $ipAddress, $userAgent, $csrfToken, $amr);
 
         $accessToken = $this->accessTokens->issue(
             $user->id(),
@@ -66,11 +72,7 @@ final readonly class CompleteSessionService
             accessTtlSeconds: $this->accessTokens->ttlSeconds(),
             refreshToken: $session['plaintext'],
             refreshTtlSeconds: $this->refreshTtlSeconds,
-            // The double-submit CSRF value. Cookie auth means the browser attaches credentials
-            // to cross-site requests automatically; requiring this value in a header proves the
-            // request came from our own origin, since another site can send the cookie but not
-            // read it to set the header.
-            csrfToken: $this->secrets->generate(16),
+            csrfToken: $csrfToken,
         );
     }
 }

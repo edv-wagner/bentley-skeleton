@@ -1,15 +1,14 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import * as usersApi from '@/api/admin/users'
 import type { AdminUserDetail } from '@/api/admin/users'
-import { ApiError, type Problem } from '@/api/problem'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 
+import { refusal, stubs } from './listRefusals.helpers'
 import UserDetailView from './UserDetailView.vue'
 
 /**
@@ -28,6 +27,7 @@ vi.mock('@/api/admin/users', async (importOriginal) => ({
   revokeRole: vi.fn(),
   assignRole: vi.fn(),
   resetUserPassword: vi.fn(),
+  clearSignInLocks: vi.fn(),
 }))
 vi.mock('@/api/admin/roles', () => ({
   listRoles: vi.fn().mockResolvedValue({
@@ -42,22 +42,6 @@ vi.mock('@/api/auth', async (importOriginal) => ({
 
 const USER_ID = '0190aaaa-0000-7000-8000-000000000001'
 
-// The ui/dialog barrel exports reka-ui's DialogRoot as `Dialog`, so that is the name to stub.
-const DialogStub = defineComponent({
-  name: 'DialogRoot',
-  props: { open: { type: Boolean, default: false } },
-  template: '<div v-if="open" data-testid="dialog"><slot /></div>',
-})
-const slotStub = (name: string) => defineComponent({ name, template: '<div><slot /></div>' })
-const stubs = {
-  DialogRoot: DialogStub,
-  DialogContent: slotStub('DialogContent'),
-  DialogHeader: slotStub('DialogHeader'),
-  DialogTitle: slotStub('DialogTitle'),
-  DialogDescription: slotStub('DialogDescription'),
-  DialogFooter: slotStub('DialogFooter'),
-}
-
 function detail(): AdminUserDetail {
   return {
     id: USER_ID,
@@ -68,23 +52,13 @@ function detail(): AdminUserDetail {
     security: {
       failedLoginCount: 0,
       lockedUntil: null,
+      sourceLocks: [],
       passwordChangedAt: '2026-01-01T00:00:00+00:00',
       mfaEnrolled: false,
       mfaRequired: false,
     },
     access: { roles: ['ROLE_EDITOR'], groups: [], effectivePermissions: [] },
   }
-}
-
-function refusal(status: number, detailText: string): ApiError {
-  const problem: Problem = {
-    type: 'about:blank',
-    title: 'Refused',
-    status,
-    detail: detailText,
-    requestId: 'req-1',
-  }
-  return new ApiError(problem, new Response(null, { status }))
 }
 
 function makeRouter() {
@@ -205,5 +179,76 @@ describe('UserDetailView refusals', () => {
     expect(toasts().map((t) => t.title)).toEqual(['User not found.'])
     expect(wrapper.text()).toContain('Diesen Benutzer gibt es nicht mehr.')
     expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
+  })
+
+  describe('sign-in locks', () => {
+    const lockedFrom = [
+      { source: 'a1b2c3', failedCount: 7, lockedUntil: '2099-01-01T12:30:00+00:00' },
+      { source: 'd4e5f6', failedCount: 5, lockedUntil: '2099-01-01T12:05:00+00:00' },
+    ]
+
+    const menuItem = (label: string) =>
+      wrapper.findAll('button, [role="menuitem"]').find((b: { text: () => string }) => b.text().includes(label))
+
+    it('lists each source lock by its short digest prefix, with the count and the end of the lock', async () => {
+      vi.mocked(usersApi.describeUser).mockResolvedValue({
+        ...detail(),
+        security: { ...detail().security, failedLoginCount: 7, sourceLocks: lockedFrom },
+      })
+
+      await open()
+
+      expect(wrapper.text()).toContain('Sperren pro Adresse')
+      const text = wrapper.find('[data-testid="source-locks"]').text()
+      expect(text).toContain('a1b2c3')
+      expect(text).toContain('7 Fehlversuche')
+      expect(text).toContain('d4e5f6')
+      expect(text).toContain('5 Fehlversuche')
+    })
+
+    it('says there is none, in words and not with a dash, when no source is locked', async () => {
+      await open()
+
+      expect(wrapper.text()).toContain('Sperren pro Adresse')
+      expect(wrapper.find('[data-testid="source-locks"]').text()).toBe('keine')
+      expect(wrapper.text()).not.toContain('\u2014')
+    })
+
+    it('lifts the locks, says so, and reads the account again', async () => {
+      vi.mocked(usersApi.describeUser).mockResolvedValue({
+        ...detail(),
+        security: { ...detail().security, sourceLocks: lockedFrom },
+      })
+      vi.mocked(usersApi.clearSignInLocks).mockResolvedValue(undefined)
+      await open()
+
+      await menuItem('Anmeldesperren aufheben').trigger('click')
+      await flushPromises()
+
+      expect(usersApi.clearSignInLocks).toHaveBeenCalledWith(USER_ID)
+      expect(toasts().map((t) => t.title)).toEqual(['Die Anmeldesperren dieses Kontos wurden aufgehoben.'])
+      expect(vi.mocked(usersApi.describeUser)).toHaveBeenCalledTimes(2)
+    })
+
+    it('offers to lift them only when something is locked or counted', async () => {
+      await open()
+
+      expect(menuItem('Anmeldesperren aufheben')?.attributes('disabled')).toBeDefined()
+    })
+
+    it('shows the server text and reloads when lifting is refused', async () => {
+      vi.mocked(usersApi.describeUser).mockResolvedValue({
+        ...detail(),
+        security: { ...detail().security, sourceLocks: lockedFrom },
+      })
+      vi.mocked(usersApi.clearSignInLocks).mockRejectedValue(refusal(403, 'This account holds permissions you do not have.'))
+      await open()
+
+      await menuItem('Anmeldesperren aufheben').trigger('click')
+      await flushPromises()
+
+      expect(toasts().map((t) => t.title)).toEqual(['This account holds permissions you do not have.'])
+      expect(vi.mocked(usersApi.describeUser)).toHaveBeenCalledTimes(2)
+    })
   })
 })

@@ -41,13 +41,16 @@ final readonly class RotateRefreshTokenService
     }
 
     /**
-     * @return array{token: RefreshToken, plaintext: string} the successor, and its plaintext
+     * @param string $presentedCsrf the CSRF token that came with the refresh cookie; the family must have issued it (ADR-0054)
      *
-     * @throws AccountException on an unknown, expired, revoked or already-used token, one from a
-     *                          session that began before the account's sessions were last ended, or
-     *                          one of an account that may not sign in
+     * @return array{token: RefreshToken, plaintext: string, csrfToken: string} the successor, its plaintext, and the CSRF token it is bound to
+     *
+     * @throws AccountException on an unknown, expired, revoked or already-used token, one presented
+     *                          with a CSRF token its family did not issue, one from a session that
+     *                          began before the account's sessions were last ended, or one of an
+     *                          account that may not sign in
      */
-    public function __invoke(string $presentedPlaintext, ?string $ipAddress, ?string $userAgent): array
+    public function __invoke(string $presentedPlaintext, string $presentedCsrf, ?string $ipAddress, ?string $userAgent): array
     {
         $presented = $this->tokens->findByHash(TokenHash::of($presentedPlaintext)->value);
 
@@ -57,7 +60,7 @@ final readonly class RotateRefreshTokenService
 
         // A refusal is returned out of the transaction and thrown here. Thrown inside, it would
         // roll back what the refusal consists of: the revoked family and the reuse event.
-        $outcome = Atomically::run($this->em, fn (): array|AccountException => $this->rotate($presented, $ipAddress, $userAgent));
+        $outcome = Atomically::run($this->em, fn (): array|AccountException => $this->rotate($presented, $presentedCsrf, $ipAddress, $userAgent));
 
         if ($outcome instanceof AccountException) {
             throw $outcome;
@@ -67,9 +70,9 @@ final readonly class RotateRefreshTokenService
     }
 
     /**
-     * @return array{token: RefreshToken, plaintext: string}|AccountException
+     * @return array{token: RefreshToken, plaintext: string, csrfToken: string}|AccountException
      */
-    private function rotate(RefreshToken $presented, ?string $ipAddress, ?string $userAgent): array|AccountException
+    private function rotate(RefreshToken $presented, string $presentedCsrf, ?string $ipAddress, ?string $userAgent): array|AccountException
     {
         $now = $this->clock->now();
 
@@ -80,13 +83,16 @@ final readonly class RotateRefreshTokenService
             return AccountException::invalidToken();
         }
 
-        $refusal = $this->refusalFor($presented, $user, $now, $ipAddress);
+        $refusal = $this->refusalFor($presented, $presentedCsrf, $user, $now, $ipAddress);
 
         if ($refusal instanceof AccountException) {
             return $refusal;
         }
 
         $plaintext = $this->secrets->generate();
+        // A new one with every token, so the pair a client holds changes whenever its refresh
+        // token does, and a CSRF token seen once is of no use after the next rotation.
+        $csrfToken = $this->secrets->generate(16);
 
         $successor = new RefreshToken(
             tokenHash: TokenHash::of($plaintext)->value,
@@ -102,6 +108,7 @@ final readonly class RotateRefreshTokenService
             // The family's authentication method travels with it, so a refresh reissues an
             // access token carrying the same amr claim (ADR-0026).
             amr: $presented->amr(),
+            csrfHash: TokenHash::of($csrfToken)->value,
         );
 
         // The decision. Everything above was read; this is the one write that says who got the
@@ -123,13 +130,13 @@ final readonly class RotateRefreshTokenService
             'familyId' => $presented->familyId()->toRfc4122(),
         ]);
 
-        return ['token' => $successor, 'plaintext' => $plaintext];
+        return ['token' => $successor, 'plaintext' => $plaintext, 'csrfToken' => $csrfToken];
     }
 
     /**
      * Why this token may not be rotated, or null when it may. The account is already locked.
      */
-    private function refusalFor(RefreshToken $presented, User $user, DateTimeImmutable $now, ?string $ipAddress): ?AccountException
+    private function refusalFor(RefreshToken $presented, string $presentedCsrf, User $user, DateTimeImmutable $now, ?string $ipAddress): ?AccountException
     {
         // The security-critical branch. A token that has ALREADY been rotated is being
         // presented a second time, which means one of:
@@ -148,6 +155,15 @@ final readonly class RotateRefreshTokenService
         }
 
         if (!$presented->isUsableAt($now)) {
+            return AccountException::invalidToken();
+        }
+
+        // The token is live, so the question is whether the CSRF token that came with it is the
+        // one this family issued. Double-submit only proves cookie equals header, and whoever
+        // can plant cookies makes any pair equal (ADR-0054). A refusal and not reuse: the
+        // holder of the real pair has done nothing wrong, so nothing is consumed or revoked,
+        // and the real client's next refresh still works.
+        if (!$presented->acceptsCsrfHash(TokenHash::of($presentedCsrf)->value)) {
             return AccountException::invalidToken();
         }
 

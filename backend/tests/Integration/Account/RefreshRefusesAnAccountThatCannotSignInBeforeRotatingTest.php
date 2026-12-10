@@ -50,7 +50,7 @@ final class RefreshRefusesAnAccountThatCannotSignInBeforeRotatingTest extends Ke
         );
 
         try {
-            ($this->refresh)($plaintext, '203.0.113.9', 'phpunit');
+            ($this->refresh)($plaintext, '', '203.0.113.9', 'phpunit');
             self::fail('A suspended account refreshed its session.');
         } catch (AccountException $refused) {
             self::assertSame(ProblemKind::Forbidden, $refused->kind());
@@ -73,7 +73,7 @@ final class RefreshRefusesAnAccountThatCannotSignInBeforeRotatingTest extends Ke
     {
         ['user' => $user, 'plaintext' => $plaintext] = $this->session();
 
-        $session = ($this->refresh)($plaintext, '203.0.113.9', 'phpunit');
+        $session = ($this->refresh)($plaintext, '', '203.0.113.9', 'phpunit');
 
         self::assertNotSame($plaintext, $session->refreshToken);
         self::assertSame(

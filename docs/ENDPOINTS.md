@@ -40,6 +40,7 @@ a build failure (INV-11), so it should never appear here.
 | POST | `/api/v1/admin/users/{id}/roles` | `permission.grant` | `AssignRoleRequest` | `AssignRoleController` |
 | DELETE | `/api/v1/admin/users/{id}/roles/{roleName}` | `permission.revoke` | — | `RevokeRoleController` |
 | POST | `/api/v1/admin/users/{id}/sessions/revoke` | `user.update` | — | `RevokeUserSessionsController` |
+| DELETE | `/api/v1/admin/users/{id}/sign-in-locks` | `user.update` | — | `ClearSignInLocksController` |
 | PATCH | `/api/v1/admin/users/{id}/status` | `user.update` | `ChangeUserStatusRequest` | `ChangeUserStatusController` |
 | POST | `/api/v1/auth/change-password` | `account.update` | `ChangePasswordRequest` | `ChangePasswordController` |
 | POST | `/api/v1/auth/login` | _public_ | `LoginRequest` | `LoginController` |

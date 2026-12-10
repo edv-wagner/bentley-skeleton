@@ -15,7 +15,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 #[AsCommand(
     name: 'app:gdpr:purge',
-    description: 'Delete expired tokens whose retention period has ended',
+    description: 'Delete expired tokens and quiet sign-in failure counts whose retention period has ended',
 )]
 final class PurgeExpiredDataCommand extends Command
 {
@@ -30,7 +30,7 @@ final class PurgeExpiredDataCommand extends Command
             'before',
             null,
             InputOption::VALUE_REQUIRED,
-            'Purge data that expired before this date (default: 30 days ago)',
+            'Purge tokens that expired before this date (default: 30 days ago). Sign-in failure counts have their own retention.',
         );
     }
 
@@ -43,8 +43,9 @@ final class PurgeExpiredDataCommand extends Command
         $result = ($this->purge)($cutoff);
 
         $io->success(\sprintf(
-            'Purged %d expired refresh token(s).',
+            'Purged %d expired refresh token(s) and %d expired sign-in failure count(s).',
             $result['refreshTokens'],
+            $result['loginFailures'],
         ));
 
         $io->note(
