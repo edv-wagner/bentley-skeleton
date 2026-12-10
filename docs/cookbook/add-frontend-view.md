@@ -38,6 +38,10 @@ and keeps readable for screen readers). Only what a user must know before acting
 irreversible consequence, stays visible. Colours come from the tokens in `style.css`, never
 raw values (ADR-0046).
 
+Do not set a width on a data screen (list, table, dashboard): the shell already centres it and
+lets it grow to `max-w-page`. A form or settings screen wraps its content in
+`mx-auto max-w-reading`, so its lines stay readable on a wide window.
+
 Write UI text in plain, natural German. No long dash "—" in anything a user sees; use a
 period, comma, colon or parentheses. A missing value is a word ("nie", "keine", "unbekannt"),
 not a dash.

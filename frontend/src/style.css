@@ -141,6 +141,13 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 6px);
+
+  /* Content widths (max-w-page, max-w-reading). The shell centres a page in the space next
+     to the sidebar: data screens grow with the window up to `page`, and past that the content
+     stays in the middle instead of leaving the right half empty. Form screens stop at
+     `reading`, because a line of form or prose gets hard to follow long before that. */
+  --container-page: 100rem;
+  --container-reading: 64rem;
 }
 
 @layer base {

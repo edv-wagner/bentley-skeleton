@@ -28,7 +28,9 @@ Two constraints from earlier decisions shape how the look is built:
 The SPA uses the "Ink & Violet" design: a dark ink sidebar in both themes, a violet primary,
 rounded cards with a soft shadow, and Geist and Geist Mono, self-hosted through `@fontsource`.
 All of it lives in the tokens in `frontend/src/style.css`; components reference tokens, never
-raw colours.
+raw colours. Page content is centred next to the sidebar: data screens grow with the window up
+to `max-w-page` (100rem), form screens stop at `max-w-reading` (64rem), so a wide window shows
+the page in the middle instead of an empty right half.
 
 Explanations sit behind a small "i" (`InfoTip`), next to the heading, label or control they
 explain. The visible text on a screen is a title, at most one short sentence, and the data.

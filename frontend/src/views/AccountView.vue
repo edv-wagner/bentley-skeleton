@@ -239,7 +239,7 @@ async function confirmDisable(): Promise<void> {
 </script>
 
 <template>
-  <div class="max-w-5xl space-y-8">
+  <div class="mx-auto max-w-reading space-y-8">
     <section class="flex flex-wrap items-center gap-5 rounded-2xl border border-border bg-card p-6 shadow-card">
       <span
         class="grid size-16 shrink-0 place-items-center rounded-full bg-primary text-xl font-semibold text-primary-foreground"
