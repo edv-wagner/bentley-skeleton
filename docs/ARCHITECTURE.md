@@ -153,7 +153,7 @@ sequenceDiagram
     participant R as Redis
 
     SPA->>API: POST /api/v1/auth/login
-    API->>R: rate limits "login" (IP + username), "login_ip", "login_account"
+    API->>R: rate limits "login" (IP + username), "login_ip" (failed attempts only), "login_account"
     alt over limit
         API-->>SPA: 429 problem+json + Retry-After
     end

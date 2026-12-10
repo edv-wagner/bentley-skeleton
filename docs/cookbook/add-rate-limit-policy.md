@@ -38,6 +38,12 @@ This is the decision that determines whether the limit works.
   shared by everyone who names the identifier, so make it larger than anything one address can
   send**: if one address can fill it, anyone who knows the identifier can use it to keep its
   owner out.
+- **Count only failures, when a limit is about guessing** (ADR-0051). `#[RateLimit(..., onlyFailures: true)]`
+  refuses a request up front if the budget is spent, but spends a token only when the endpoint
+  answers 401. Use it where many legitimate callers share one key (the address `login_ip` counts,
+  behind a shared NAT) and a correct request is no evidence of abuse. Spending is a second step after
+  the check, so it is soft by the number of requests in flight; do not use it where the bound must
+  hold to the request.
 
 Anything keyed on IP is wrong unless `TRUSTED_PROXIES` is configured correctly — behind a
 load balancer every client otherwise appears to share the balancer's address, and one user

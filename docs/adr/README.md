@@ -65,4 +65,5 @@ New decision? `make adr TITLE="..."`. See [../cookbook/add-adr.md](../cookbook/a
 | 0047 | [Admin actions are bounded by the actor's own privileges](0047-admin-actions-are-bounded-by-the-actor-s-own-privileges.md) | accepted |
 | 0048 | [Revocation takes effect on the next request through a per-user token marker](0048-revocation-takes-effect-on-the-next-request-through-a-per-user-token-marker.md) | accepted |
 | 0049 | [Concurrency guarantees: one winner per credential, and where they stop](0049-concurrency-guarantees-one-winner-per-credential-and-where-they-stop.md) | accepted |
-| 0050 | [Lockouts and rate limits count per account and source, with looser ceilings per account](0050-lockouts-and-rate-limits-count-per-account-and-source-with-looser-ceilings-per-account.md) | accepted |
+| 0050 | [Lockouts and rate limits count per account and source, with looser ceilings per account](0050-lockouts-and-rate-limits-count-per-account-and-source-with-looser-ceilings-per-account.md) | accepted (item 3, `login_ip`, amended by ADR-0051: it counts only failed sign-ins) |
+| 0051 | [The address limit on sign-in counts only failed attempts](0051-the-address-limit-on-sign-in-counts-only-failed-attempts.md) | accepted |

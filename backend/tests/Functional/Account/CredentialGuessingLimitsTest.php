@@ -4,21 +4,27 @@ declare(strict_types=1);
 
 namespace App\Tests\Functional\Account;
 
+use App\Account\Domain\AccountException;
 use App\Api\Account\LoginController;
 use App\Api\Account\UseTwoFactorRecoveryController;
 use App\Api\Account\VerifyTwoFactorController;
 use App\Api\Attribute\RateLimit;
 use App\Api\Audit\EraseMyAccountController;
 use App\Api\Audit\ExportMyDataController;
+use App\Api\Listener\ProblemJsonExceptionListener;
 use App\Api\Listener\RateLimitSubscriber;
 use App\Api\Security\AuthenticatedUser;
 use App\Api\Security\RateLimiterRegistry;
+use DateTimeImmutable;
+use Psr\Log\NullLogger;
 use ReflectionAttribute;
 use ReflectionClass;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\ControllerEvent;
+use Symfony\Component\HttpKernel\Event\ExceptionEvent;
+use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
@@ -37,9 +43,13 @@ use Symfony\Component\Uid\Uuid;
  *
  * The recurring question is "can one party use up the budget of another?". The three limits on a
  * login are an address+username bucket (a guesser exhausts only their own), an address bucket
- * (spraying many usernames from one host) and a username bucket that one address cannot fill
- * alone (many addresses against one account). The second-factor limits are per account AND
- * address, plus an hourly ceiling per account that no single address can fill alone.
+ * that counts only FAILED sign-ins (spraying many usernames from one host, without throttling the
+ * people who sign in correctly behind the same address) and a username bucket that one address
+ * cannot fill alone (many addresses against one account). The second-factor limits are per account
+ * AND address, plus an hourly ceiling per account that no single address can fill alone.
+ *
+ * A failed sign-in is one the API answers with 401: that is what the subscriber sees, and what
+ * `ProblemJsonExceptionListener` makes of "invalid credentials".
  */
 final class CredentialGuessingLimitsTest extends KernelTestCase
 {
@@ -66,13 +76,112 @@ final class CredentialGuessingLimitsTest extends KernelTestCase
         $accepted = 0;
 
         for ($i = 0; $i < 40; ++$i) {
-            if ($this->refused(LoginController::class, $address, ['username' => $this->username('spray-'.$i)])) {
+            if ($this->failedLogin($address, $this->username('spray-'.$i))) {
                 break;
             }
             ++$accepted;
         }
 
-        self::assertSame(30, $accepted, 'one address may try 30 logins in a window, however many usernames it spreads them over');
+        self::assertSame(30, $accepted, 'one address may fail 30 sign-ins in a window, however many usernames it spreads them over');
+    }
+
+    public function testManySuccessfulSignInsFromOneAddressAreNotCounted(): void
+    {
+        // A shift starts: a warehouse full of people behind one NAT address sign in within minutes.
+        $address = $this->address();
+
+        for ($i = 0; $i < 60; ++$i) {
+            self::assertFalse(
+                $this->login($address, $this->username('shift-'.$i), Response::HTTP_OK),
+                'sign-in '.$i.' succeeds and must not use up the address\'s budget against spraying',
+            );
+        }
+    }
+
+    public function testASignInThatStopsAtTheSecondFactorIsNotCounted(): void
+    {
+        // A correct password answered with the MFA challenge is a 200 like any other success.
+        $address = $this->address();
+
+        for ($i = 0; $i < 40; ++$i) {
+            self::assertFalse($this->login($address, $this->username('mfa-'.$i), Response::HTTP_OK));
+        }
+
+        self::assertFalse($this->failedLogin($address, $this->username('mfa-after')), 'the address still has its whole failure budget');
+    }
+
+    public function testThirtyFailuresRefuseTheNextSignInEvenWithTheCorrectPassword(): void
+    {
+        $address = $this->address();
+
+        for ($i = 0; $i < 30; ++$i) {
+            self::assertFalse($this->failedLogin($address, $this->username('fail-'.$i)), 'failure '.$i);
+        }
+
+        // The refusal comes before the password is looked at, so a correct one gets no further than a wrong one.
+        self::assertTrue(
+            $this->login($address, $this->username('colleague'), Response::HTTP_OK),
+            'the 31st request is refused, however it would have ended',
+        );
+        self::assertFalse(
+            $this->login($this->address(), $this->username('elsewhere'), Response::HTTP_OK),
+            'another address is not affected',
+        );
+    }
+
+    public function testASuccessBetweenFailuresNeitherUsesUpNorRestoresTheFailureBudget(): void
+    {
+        $address = $this->address();
+
+        // Failures and successes alternate: only the failures count, the successes do not.
+        for ($i = 0; $i < 29; ++$i) {
+            self::assertFalse($this->failedLogin($address, $this->username('alt-f-'.$i)), 'failure '.$i);
+            self::assertFalse($this->login($address, $this->username('alt-s-'.$i), Response::HTTP_OK), 'success '.$i);
+        }
+
+        // Twenty-nine successes have not used up the thirtieth failure ...
+        self::assertFalse($this->failedLogin($address, $this->username('alt-f-last')), 'the 30th failure still fits');
+
+        // ... and have not restored anything either: an attacker who holds one valid account must not
+        // be able to spray indefinitely by signing in to it between rounds.
+        self::assertTrue($this->login($address, $this->username('alt-s-last'), Response::HTTP_OK), 'the budget of failures is spent');
+    }
+
+    public function testARefusalBecauseTheAccountIsLockedIsNotAGuess(): void
+    {
+        // No password is checked when a lock refuses, so nothing was guessed. Counting it would make
+        // everyone behind an address pay for one person who keeps retrying a locked account.
+        $address = $this->address();
+
+        for ($i = 0; $i < 40; ++$i) {
+            self::assertFalse(
+                $this->login($address, $this->username('locked-'.$i), Response::HTTP_UNPROCESSABLE_ENTITY),
+                'locked refusal '.$i,
+            );
+        }
+    }
+
+    public function testOnlyInvalidCredentialsAreAnsweredWithTheStatusThatCounts(): void
+    {
+        $listener = new ProblemJsonExceptionListener(new NullLogger());
+        $answer = static function (AccountException $exception) use ($listener): int {
+            $event = new ExceptionEvent(
+                self::$kernel ?? self::bootKernel(),
+                Request::create('/api/v1/auth/login', 'POST'),
+                HttpKernelInterface::MAIN_REQUEST,
+                $exception,
+            );
+            $listener($event);
+
+            $response = $event->getResponse();
+            self::assertInstanceOf(Response::class, $response);
+
+            return $response->getStatusCode();
+        };
+
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $answer(AccountException::invalidCredentials()), 'a wrong password or username counts');
+        self::assertNotSame(Response::HTTP_UNAUTHORIZED, $answer(AccountException::accountLocked(new DateTimeImmutable('+1 hour'))), 'a lock refusal does not');
+        self::assertNotSame(Response::HTTP_UNAUTHORIZED, $answer(AccountException::accountNotActive()), 'a correct password on an account that may not sign in does not');
     }
 
     public function testManyAddressesCannotGuessOneUsernameWithoutEnd(): void
@@ -232,8 +341,9 @@ final class CredentialGuessingLimitsTest extends KernelTestCase
      *
      * @param class-string         $controller
      * @param array<string, mixed> $body
+     * @param int                  $answered   the status the controller ends up with, when it is not turned away
      */
-    private function refused(string $controller, string $address, array $body = []): bool
+    private function refused(string $controller, string $address, array $body = [], int $answered = Response::HTTP_OK): bool
     {
         $request = Request::create(
             '/probe',
@@ -257,6 +367,14 @@ final class CredentialGuessingLimitsTest extends KernelTestCase
         $replacement = $event->getController();
 
         if ($replacement === $untouched) {
+            // Not turned away: the controller runs, and its answer reaches the subscriber's response hook.
+            $this->limits->onResponse(new ResponseEvent(
+                self::$kernel ?? self::bootKernel(),
+                $request,
+                HttpKernelInterface::MAIN_REQUEST,
+                new Response('', $answered),
+            ));
+
             return false;
         }
 
@@ -266,6 +384,18 @@ final class CredentialGuessingLimitsTest extends KernelTestCase
         self::assertTrue($response->headers->has('Retry-After'));
 
         return true;
+    }
+
+    /** A sign-in of `$username` from `$address` that ends with `$answered`; whether it was turned away first. */
+    private function login(string $address, string $username, int $answered): bool
+    {
+        return $this->refused(LoginController::class, $address, ['username' => $username], $answered);
+    }
+
+    /** A sign-in with a wrong password or an unknown username: the API answers 401. */
+    private function failedLogin(string $address, string $username): bool
+    {
+        return $this->login($address, $username, Response::HTTP_UNAUTHORIZED);
     }
 
     private function signInAs(Uuid $account): void
