@@ -63,3 +63,4 @@ New decision? `make adr TITLE="..."`. See [../cookbook/add-adr.md](../cookbook/a
 | 0045 | [Enforce agent rules with committed permissions and hooks, not prose](0045-enforce-agent-rules-with-committed-permissions-and-hooks-not-prose.md) | accepted |
 | 0046 | [Ink & Violet design and help texts behind an info icon](0046-ink-violet-design-and-help-texts-behind-an-info-icon.md) | accepted |
 | 0047 | [Admin actions are bounded by the actor's own privileges](0047-admin-actions-are-bounded-by-the-actor-s-own-privileges.md) | accepted |
+| 0048 | [Revocation takes effect on the next request through a per-user token marker](0048-revocation-takes-effect-on-the-next-request-through-a-per-user-token-marker.md) | accepted |

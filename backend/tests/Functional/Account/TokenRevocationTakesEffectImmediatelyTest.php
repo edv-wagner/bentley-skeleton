@@ -1,0 +1,252 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tests\Functional\Account;
+
+use App\Account\Domain\User;
+use App\Acl\Domain\PermissionCatalog;
+use App\Tests\Functional\ApiTestCase;
+use OTPHP\TOTP;
+use Symfony\Component\BrowserKit\Cookie;
+
+/**
+ * An access token minted before a revocation stops working on the very next request (ADR-0048).
+ *
+ * ADR-0002 accepted a ten-minute window in which a stolen access token outlives the thing that
+ * should have ended it. Suspension, "sign out everywhere", an administrator's password or MFA
+ * reset and a password change all end the *refresh* side of a session; these tests hold the
+ * *access* side to the same standard, by replaying a cookie captured before the event.
+ *
+ * Every test replays a cookie jar saved BEFORE the revocation, against an endpoint that needs
+ * only a valid access token. Without the marker the token verifies on its signature alone and
+ * every one of these answers 200.
+ */
+final class TokenRevocationTakesEffectImmediatelyTest extends ApiTestCase
+{
+    private const string NEW_PASSWORD = 'a-completely-different-passphrase-77';
+
+    public function testASuspendedUsersAccessTokenStopsWorking(): void
+    {
+        $target = $this->createUser('suspended');
+        $stolen = $this->signInAndKeepCookies($target);
+
+        $this->logOut();
+        $this->logIn($this->delegate());
+        $this->json('PATCH', $this->adminUrl($target, 'status'), ['status' => 'suspended'], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->replay($stolen);
+
+        self::assertResponseStatusCodeSame(401, 'a suspended account must not keep a working access token');
+    }
+
+    public function testSignOutEverywhereEndsTheAccessTokenOfAnotherDevice(): void
+    {
+        $user = $this->createUser('everywhere');
+        $otherDevice = $this->signInAndKeepCookies($user);
+
+        $this->logOut();
+        $this->logIn($user);
+        $this->json('POST', '/api/v1/auth/logout-all', [], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->replay($otherDevice);
+
+        self::assertResponseStatusCodeSame(401, 'logout-all must also end access tokens already issued');
+    }
+
+    public function testAnAdministratorsSessionRevocationEndsTheTargetsAccessToken(): void
+    {
+        $target = $this->createUser('revoked');
+        $stolen = $this->signInAndKeepCookies($target);
+
+        $this->logOut();
+        $this->logIn($this->delegate());
+        $this->json('POST', $this->adminUrl($target, 'sessions/revoke'), [], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->replay($stolen);
+
+        self::assertResponseStatusCodeSame(401);
+    }
+
+    public function testAnAdministratorsPasswordResetEndsTheTargetsAccessToken(): void
+    {
+        $target = $this->createUser('reset');
+        $stolen = $this->signInAndKeepCookies($target);
+
+        $this->logOut();
+        $this->logIn($this->delegate());
+        $this->json('POST', $this->adminUrl($target, 'password'), [], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->replay($stolen);
+
+        self::assertResponseStatusCodeSame(401, 'the credential was reset, so what it minted must stop working');
+    }
+
+    public function testAnAdministratorsMfaResetEndsTheTargetsAccessToken(): void
+    {
+        $target = $this->createUser('mfa-reset');
+        $this->enrolAndConfirm($target);
+        $stolen = $this->cookiesOfTheCurrentSession();
+
+        $this->logOut();
+        $this->logIn($this->delegate());
+        $this->json('POST', $this->adminUrl($target, 'mfa/reset'), [], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->replay($stolen);
+
+        self::assertResponseStatusCodeSame(401, 'an amr:totp token must not outlive the factor it proved');
+    }
+
+    public function testChangingYourPasswordEndsEverySessionButTheOneYouAreUsing(): void
+    {
+        $user = $this->createUser('changer');
+        $otherDevice = $this->signInAndKeepCookies($user);
+
+        // A password change spares the second it happens in, because the session it re-issues
+        // is minted in that same second (ADR-0048). The stolen token therefore has to be older
+        // than that second, as a real one is; without this the test would pass or fail on
+        // whether the two requests happened to straddle a second boundary.
+        sleep(1);
+
+        $this->logOut();
+        $this->logIn($user);
+        $this->json('POST', '/api/v1/auth/change-password', [
+            'currentPassword' => self::PASSWORD,
+            'newPassword' => self::NEW_PASSWORD,
+        ], $this->csrfHeader());
+        self::assertResponseStatusCodeSame(204);
+
+        // The session that changed the password carries on, including past its next refresh:
+        // it was re-issued, not merely left alone.
+        $this->json('GET', '/api/v1/auth/me');
+        self::assertResponseIsSuccessful('the session that changed the password must keep working');
+        $this->json('POST', '/api/v1/auth/refresh', [], $this->csrfHeader());
+        self::assertResponseStatusCodeSame(204, 'and so must its refresh token');
+
+        // The other device loses both halves of its session.
+        $this->replay($otherDevice);
+        self::assertResponseStatusCodeSame(401, 'a stolen access token must not survive the password change');
+
+        // Without the access cookie: presented alongside it, the revoked access token would
+        // answer 401 first and this would prove nothing about the refresh token.
+        $this->replay($otherDevice, 'POST', '/api/v1/auth/refresh', withAccessCookie: false);
+        self::assertResponseStatusCodeSame(401, 'a stolen refresh token must not survive the password change');
+    }
+
+    /**
+     * A challenge token travels in the access cookie, so it is held to the same marker: a
+     * password reset that lands between the password step and the code must not leave the
+     * attacker a 30-day session to exchange the pending challenge for.
+     */
+    public function testAPendingMfaChallengeCannotBeExchangedAfterAPasswordReset(): void
+    {
+        $target = $this->createUser('challenged');
+        ['secret' => $secret] = $this->enrolAndConfirm($target);
+
+        $this->logOut();
+        $this->json('POST', '/api/v1/auth/login', ['username' => $target->username(), 'password' => self::PASSWORD]);
+        self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
+        $challenge = $this->cookiesOfTheCurrentSession();
+
+        $this->logOut();
+        $this->logIn($this->delegate());
+        $this->json('POST', $this->adminUrl($target, 'password'), [], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->replay($challenge, 'POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)]);
+
+        self::assertResponseStatusCodeSame(401, 'a challenge issued before the reset must not become a session');
+        self::assertNull($this->refreshCookieValue(), 'no refresh family may be opened by a revoked challenge');
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /**
+     * @return list<Cookie>
+     */
+    private function signInAndKeepCookies(User $user): array
+    {
+        $this->logIn($user);
+
+        return $this->cookiesOfTheCurrentSession();
+    }
+
+    /**
+     * @return list<Cookie>
+     */
+    private function cookiesOfTheCurrentSession(): array
+    {
+        return array_values($this->client->getCookieJar()->all());
+    }
+
+    /**
+     * Present a cookie jar captured earlier, as a client that kept it would.
+     *
+     * @param list<Cookie>         $cookies
+     * @param array<string, mixed> $body
+     */
+    private function replay(array $cookies, string $method = 'GET', string $uri = '/api/v1/auth/me', array $body = [], bool $withAccessCookie = true): void
+    {
+        $this->logOut();
+
+        foreach ($cookies as $cookie) {
+            if (!$withAccessCookie && $cookie->getName() === $this->authCookies->accessName()) {
+                continue;
+            }
+
+            $this->client->getCookieJar()->set($cookie);
+        }
+
+        $this->json($method, $uri, $body, $this->csrfHeader());
+    }
+
+    private function refreshCookieValue(): ?string
+    {
+        foreach ($this->client->getResponse()->headers->getCookies() as $cookie) {
+            if ($cookie->getName() === $this->authCookies->refreshName()) {
+                return $cookie->getValue();
+            }
+        }
+
+        return null;
+    }
+
+    private function adminUrl(User $target, string $suffix): string
+    {
+        return \sprintf('/api/v1/admin/users/%s/%s', $target->id()->toRfc4122(), $suffix);
+    }
+
+    private function delegate(): User
+    {
+        return $this->createDelegate('revoker', PermissionCatalog::USER_UPDATE);
+    }
+
+    private function totpCode(string $secret): string
+    {
+        \assert('' !== $secret);
+
+        return TOTP::createFromSecret($secret)->now();
+    }
+
+    /**
+     * @return array{secret: string}
+     */
+    private function enrolAndConfirm(User $user): array
+    {
+        $this->logIn($user);
+
+        $this->json('POST', '/api/v1/account/mfa/enrol', [], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+        $secret = $this->responseString('secret');
+
+        $this->json('POST', '/api/v1/account/mfa/confirm', ['code' => $this->totpCode($secret)], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        return ['secret' => $secret];
+    }
+}

@@ -36,7 +36,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `MintRecoveryCodesService` | Mints a fresh set of single-use recovery codes for a user. |
 | `RefreshSessionService` | Exchanges a valid refresh token for a fresh session. |
 | `ResetUserPasswordService` | Resets a user's password to a new system-generated temporary password. |
-| `RevokeAllSessionsService` | Revokes every refresh-token family belonging to one user. |
+| `RevokeAllSessionsService` | Ends every session of one user immediately. |
 | `RevokeUserSessionsService` | Ends every session belonging to one user at an administrator's request. |
 | `RotateRefreshTokenService` | Exchanges a refresh token for its successor, detecting reuse. |
 | `SignInService` | Turns valid credentials into an authenticated session or an MFA challenge. |

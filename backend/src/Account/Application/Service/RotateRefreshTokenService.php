@@ -32,7 +32,8 @@ final readonly class RotateRefreshTokenService
     /**
      * @return array{token: RefreshToken, plaintext: string} the successor, and its plaintext
      *
-     * @throws AccountException on an unknown, expired, revoked or already-used token
+     * @throws AccountException on an unknown, expired, revoked or already-used token, or one from a
+     *                          session that began before the account's sessions were last ended
      */
     public function __invoke(string $presentedPlaintext, ?string $ipAddress, ?string $userAgent): array
     {
@@ -68,6 +69,19 @@ final readonly class RotateRefreshTokenService
         }
 
         if (!$presented->isUsableAt($now)) {
+            throw AccountException::invalidToken();
+        }
+
+        // A family that began before the owner ended their sessions is one they ended, however
+        // the token came to outlive the bulk revocation: a rotation or a login that was already
+        // in flight inserts its row after the UPDATE has run. Refuse it, and take the rest of
+        // the family with it (ADR-0048).
+        $startedAt = $this->tokens->startedAtOfFamily($presented->familyId()) ?? $presented->createdAt();
+
+        if (!$presented->user()->acceptsSessionStartedAt($startedAt)) {
+            $this->tokens->revokeFamily($presented->familyId(), $now);
+            $this->em->flush();
+
             throw AccountException::invalidToken();
         }
 

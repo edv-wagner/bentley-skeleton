@@ -50,7 +50,7 @@ final readonly class DisableTwoFactorService
         $this->recoveryCodes->deleteAllForUser($user->id());
         $this->em->flush();
 
-        ($this->revokeAllSessions)($user->id());
+        ($this->revokeAllSessions)($user->id(), endAccessTokens: false);
 
         $this->audit->record(SecurityEventType::MfaDisabled, $user->id());
     }

@@ -23,6 +23,13 @@ interface RefreshTokenRepository
      */
     public function revokeFamily(Uuid $familyId, DateTimeImmutable $now): int;
 
+    /**
+     * When did a login begin its family: the creation time of the oldest token still stored.
+     *
+     * Null for a family with no tokens left.
+     */
+    public function startedAtOfFamily(Uuid $familyId): ?DateTimeImmutable;
+
     /** @return int how many were revoked */
     public function revokeAllForUser(Uuid $userId, DateTimeImmutable $now): int;
 

@@ -52,6 +52,21 @@ final readonly class DoctrineRefreshTokenRepository implements RefreshTokenRepos
             ->execute();
     }
 
+    public function startedAtOfFamily(Uuid $familyId): ?DateTimeImmutable
+    {
+        $row = $this->em->createQueryBuilder()
+            ->select('t.createdAt AS startedAt')
+            ->from(RefreshToken::class, 't')
+            ->where('t.familyId = :familyId')
+            ->setParameter('familyId', $familyId->toRfc4122())
+            ->orderBy('t.createdAt', 'ASC')
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+
+        return \is_array($row) && ($row['startedAt'] ?? null) instanceof DateTimeImmutable ? $row['startedAt'] : null;
+    }
+
     public function revokeAllForUser(Uuid $userId, DateTimeImmutable $now): int
     {
         return (int) $this->em->createQueryBuilder()

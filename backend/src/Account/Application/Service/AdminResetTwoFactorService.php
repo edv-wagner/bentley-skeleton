@@ -47,7 +47,7 @@ final readonly class AdminResetTwoFactorService
         $this->recoveryCodes->deleteAllForUser($user->id());
         $this->em->flush();
 
-        ($this->revokeAllSessions)($user->id());
+        ($this->revokeAllSessions)($user->id(), $changedBy);
 
         $this->audit->record(SecurityEventType::MfaResetByAdmin, $changedBy, ['subjectId' => $user->id()->toRfc4122()]);
     }

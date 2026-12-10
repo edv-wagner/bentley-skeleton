@@ -290,6 +290,7 @@ when@test:
         App\Shared\Domain\Clock: '@App\Shared\Infrastructure\SystemClock'
         App\Shared\Infrastructure\SystemClock: { public: true }
         App\Acl\Application\Service\EnsureBaselineRolesService: { public: true }
+        App\Account\Application\Service\CompleteSessionService: { public: true }
         App\Acl\Application\Service\SyncPermissionsService: { public: true }
         # Reached from a console command only, so nothing injects it and Symfony would
         # otherwise remove it from the test container before the test can fetch it.

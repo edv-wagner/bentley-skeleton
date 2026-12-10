@@ -110,7 +110,9 @@ fetch, which is the failure this whole design exists to prevent.
 | Password policy: length and breach checks, no composition rules | `PasswordPolicy` unit tests |
 | HIBP via k-anonymity — the password never leaves the process | `HibpBreachedPasswordChecker`; only a 5-character SHA-1 prefix is sent |
 | Breach check fails **open** | Deliberate: a third party's outage must not become an outage of account creation or password changes |
-| Admin password reset ends every session | `ResetUserPasswordService` revokes all refresh tokens; self-service change-password leaves the *current* session intact (ADR-0024) |
+| Admin password reset ends every session | `ResetUserPasswordService` revokes all refresh tokens and moves the account's `tokens_valid_after` marker, so access tokens already issued stop working on the next request (ADR-0048) |
+| Suspension, sign-out-everywhere and admin MFA reset end access tokens at once | Same marker; `CookieTokenAuthenticator` refuses a token issued before it, or for an account that cannot sign in (ADR-0048) |
+| Self-service password change ends every other session | The caller's own session is re-issued in the response cookies; every other refresh family is revoked and other access tokens are refused (ADR-0048) |
 
 ### A08 Software and Data Integrity Failures
 

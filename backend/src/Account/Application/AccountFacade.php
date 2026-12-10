@@ -49,6 +49,20 @@ final readonly class AccountFacade
         return $this->users->findById($userId)?->status()->canAuthenticate() ?? false;
     }
 
+    /**
+     * Does an access token issued at `$issuedAt` (Unix seconds) still belong to a live session?
+     *
+     * The one server-side question the otherwise stateless authenticator asks per request
+     * (ADR-0048): false for an account that cannot sign in, for an unknown id, and for a token
+     * issued before the account's revocation marker. The user row is the one the permission
+     * check loads anyway, so Doctrine's identity map makes this free on a request that
+     * authorizes at all.
+     */
+    public function acceptsAccessToken(Uuid $userId, int $issuedAt): bool
+    {
+        return $this->users->findById($userId)?->acceptsTokenIssuedAt($issuedAt) ?? false;
+    }
+
     public function exists(Uuid $userId): bool
     {
         return null !== $this->users->findById($userId);
@@ -59,11 +73,13 @@ final readonly class AccountFacade
      *
      * Called by GDPR erasure: an anonymised account whose tokens still work is not erased.
      *
+     * @param Uuid|null $actorId the administrator acting on the account, when it is not the owner
+     *
      * @return int how many tokens were revoked
      */
-    public function revokeAllSessions(Uuid $userId): int
+    public function revokeAllSessions(Uuid $userId, ?Uuid $actorId = null): int
     {
-        return ($this->revokeAllSessions)($userId);
+        return ($this->revokeAllSessions)($userId, $actorId);
     }
 
     /**

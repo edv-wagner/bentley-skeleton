@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Api\Security;
 
 use App\Account\Application\AccessTokenIssuer;
+use App\Account\Application\AccountFacade;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -19,9 +20,10 @@ use Symfony\Component\Uid\Uuid;
 /**
  * Authenticates a request from the access-token cookie.
  *
- * Self-validating: the JWT signature *is* the proof, so there is no database read on the
- * authentication path. Everything the security layer needs comes from the claims, and
- * anything else — permissions above all — is resolved separately (ADR-0011).
+ * The JWT signature proves who minted the token; everything the security layer needs comes from
+ * the claims, and permissions above all are resolved separately (ADR-0011). The one thing read
+ * from the database is whether the account may still act and whether the token predates a
+ * revocation (ADR-0048) — the row the permission check loads anyway.
  *
  * A Bearer header is accepted too, behind a flag, for machine clients that cannot hold
  * cookies. It is off by default: with it on, any endpoint reachable by a browser becomes
@@ -33,6 +35,7 @@ final class CookieTokenAuthenticator extends AbstractAuthenticator implements Au
     public function __construct(
         private readonly AccessTokenIssuer $tokens,
         private readonly AuthCookies $cookies,
+        private readonly AccountFacade $accounts,
         private readonly bool $allowBearerHeader = false,
     ) {
     }
@@ -56,8 +59,19 @@ final class CookieTokenAuthenticator extends AbstractAuthenticator implements Au
             throw new AuthenticationException('The access token is invalid or has expired.');
         }
 
+        $userId = Uuid::fromString($claims['sub']);
+
+        // The one server-side check on the authentication path (ADR-0048, amending ADR-0002):
+        // the signature proves who minted the token, not that what it was minted for still
+        // stands. Suspension, sign-out-everywhere and password or MFA resets move a marker on
+        // the account, and a token issued before it is refused here. A pending MFA challenge
+        // rides in the same cookie, so it is held to the same rule.
+        if (!$this->accounts->acceptsAccessToken($userId, $claims['iat'])) {
+            throw new AuthenticationException('The access token was issued before the session was ended.');
+        }
+
         $user = new AuthenticatedUser(
-            Uuid::fromString($claims['sub']),
+            $userId,
             $claims['username'],
             $claims['roles'],
             $claims['perm_v'],

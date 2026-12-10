@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Account\Application\Service;
 
+use App\Account\Application\IssuedSession;
 use App\Account\Application\PasswordHasher;
 use App\Account\Domain\AccountException;
+use App\Account\Domain\RefreshTokenRepository;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
@@ -19,8 +21,18 @@ use Symfony\Component\Uid\Uuid;
  *
  * The caller is already authenticated, so the current password is re-checked here purely to
  * keep a stolen session cookie from becoming a way to take over the account: a browser left
- * unlocked cannot silently rotate the password. The current session is left intact — the
- * caller is using it — and other sessions are not touched (ADR-0024).
+ * unlocked cannot silently rotate the password.
+ *
+ * Changing the password is the obvious recovery step after a theft, so it ends every session
+ * the old password could have opened, access tokens included (ADR-0048). The caller is using
+ * one of them, so they get a fresh session in return, with the same authentication methods
+ * (`amr`) they came in with: they are not asked to prove a second factor again for an act that
+ * already required their current password. This replaces the "other sessions are not touched"
+ * rule of ADR-0024.
+ *
+ * The revocation marker is this second, not the next one: the session issued here is minted in
+ * the same second and must be accepted. The cost is that another session's access token minted
+ * in this very second survives until it expires; its refresh token does not.
  */
 final readonly class ChangePasswordService
 {
@@ -28,14 +40,25 @@ final readonly class ChangePasswordService
         private UserRepository $users,
         private PasswordHasher $hasher,
         private AssertPasswordAcceptableService $assertAcceptable,
+        private RefreshTokenRepository $refreshTokens,
+        private CompleteSessionService $completeSession,
         private AuditFacade $audit,
         private Clock $clock,
         private EntityManagerInterface $em,
     ) {
     }
 
-    public function __invoke(Uuid $userId, string $currentPassword, string $newPassword): void
-    {
+    /**
+     * @param list<string> $amr how the caller's current session authenticated, carried to the new one
+     */
+    public function __invoke(
+        Uuid $userId,
+        string $currentPassword,
+        string $newPassword,
+        array $amr,
+        ?string $ipAddress,
+        ?string $userAgent,
+    ): IssuedSession {
         $user = $this->users->findById($userId);
 
         if (!$user instanceof User) {
@@ -49,9 +72,17 @@ final readonly class ChangePasswordService
 
         ($this->assertAcceptable)($newPassword, $user->username());
 
-        $user->changePassword($this->hasher->hash($newPassword), $this->clock->now());
+        $now = $this->clock->now();
+
+        $user->changePassword($this->hasher->hash($newPassword), $now);
+        $user->refuseTokensIssuedBefore($now);
+        $revoked = $this->refreshTokens->revokeAllForUser($user->id(), $now);
         $this->em->flush();
 
-        $this->audit->record(SecurityEventType::PasswordChanged, $user->id());
+        $session = ($this->completeSession)($user, $amr, $ipAddress, $userAgent);
+
+        $this->audit->record(SecurityEventType::PasswordChanged, $user->id(), ['sessionsRevoked' => $revoked]);
+
+        return $session;
     }
 }

@@ -21,7 +21,9 @@ use Symfony\Component\Uid\Uuid;
  *
  * Suspension revokes every session as well as blocking the next sign-in. Leaving them open
  * would mean a suspended user keeps working until their access token expires, which is up to
- * ten minutes of access somebody just decided to withdraw.
+ * ten minutes of access somebody just decided to withdraw. The access tokens are refused at the
+ * authenticator, both because the account can no longer sign in and because of the revocation
+ * marker (ADR-0048), so the end is immediate.
  *
  * Suspending the last active super administrator is refused: nobody could reinstate them, and
  * the installer will not create a replacement once any account exists (ADR-0047).
@@ -63,7 +65,7 @@ final readonly class ChangeUserStatusService
 
         $this->em->flush();
 
-        $revoked = UserStatus::Suspended === $status ? ($this->revokeSessions)($userId) : 0;
+        $revoked = UserStatus::Suspended === $status ? ($this->revokeSessions)($userId, $changedBy) : 0;
 
         $this->audit->record(SecurityEventType::AdminDataAccessed, $changedBy, [
             'action' => 'change_status',

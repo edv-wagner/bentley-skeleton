@@ -58,7 +58,7 @@ final readonly class ResetUserPasswordService
 
         // The old password is no longer the user's credential, so the sessions it minted must
         // not survive either — otherwise "reset" would not actually revoke access.
-        ($this->revokeSessions)($user->id());
+        ($this->revokeSessions)($user->id(), $resetBy);
 
         $this->audit->record(SecurityEventType::PasswordReset, $resetBy, [
             'subjectId' => $user->id()->toRfc4122(),

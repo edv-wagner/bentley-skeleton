@@ -63,7 +63,7 @@ async function submitChangePassword(): Promise<void> {
   busy.value = 'password'
   try {
     await changePassword(currentPassword.value, newPassword.value)
-    passwordNotice.value = 'Ihr Passwort ist geändert. Sie bleiben angemeldet.'
+    passwordNotice.value = 'Ihr Passwort ist geändert. Sie bleiben hier angemeldet, auf allen anderen Geräten wurden Sie abgemeldet.'
     currentPassword.value = ''
     newPassword.value = ''
     confirmNewPassword.value = ''

@@ -133,6 +133,44 @@ final class GroupWriteControllerTest extends ApiTestCase
         );
     }
 
+    /**
+     * The audit event of a membership change names who joined and who left, not only how many
+     * members there are afterwards: "memberCount: 3" cannot answer "who was added to the
+     * administrators group at 03:12?".
+     */
+    public function testItRecordsWhoJoinedAndWhoLeftInTheAuditEvent(): void
+    {
+        $admin = $this->groupAdmin();
+        $stays = $this->createUser('stays');
+        $leaves = $this->createUser('leaves');
+        $joins = $this->createUser('joins');
+
+        $this->logIn($admin);
+        $id = $this->createGroup('audited-membership');
+
+        $this->json('PUT', "/api/v1/admin/groups/{$id}/members", [
+            'members' => [$stays->id()->toRfc4122(), $leaves->id()->toRfc4122()],
+        ], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->json('PUT', "/api/v1/admin/groups/{$id}/members", [
+            'members' => [$stays->id()->toRfc4122(), $joins->id()->toRfc4122()],
+        ], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $payload = $this->em->getConnection()->fetchOne(
+            "SELECT payload FROM security_event WHERE type = 'role_assigned' AND actor_id = :actor AND payload->>'group' = :group ORDER BY id DESC LIMIT 1",
+            ['actor' => $admin->id()->toRfc4122(), 'group' => 'audited-membership'],
+        );
+        self::assertIsString($payload);
+
+        /** @var array<string, mixed> $event */
+        $event = json_decode($payload, true, flags: \JSON_THROW_ON_ERROR);
+
+        self::assertSame([$joins->id()->toRfc4122()], $event['added'] ?? null);
+        self::assertSame([$leaves->id()->toRfc4122()], $event['removed'] ?? null);
+    }
+
     public function testItListsTheCurrentMembers(): void
     {
         $admin = $this->groupAdmin();

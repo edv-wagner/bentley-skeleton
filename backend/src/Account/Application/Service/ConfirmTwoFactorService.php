@@ -65,7 +65,7 @@ final readonly class ConfirmTwoFactorService
         // The current access token still works until it expires, which is how the recovery
         // codes reach the client. The refresh cookie is now dead, so the actor re-authenticates
         // with the new factor on the next login — picking up `amr: ['totp']` for real.
-        ($this->revokeAllSessions)($user->id());
+        ($this->revokeAllSessions)($user->id(), endAccessTokens: false);
 
         $this->audit->record(SecurityEventType::MfaEnrolled, $user->id());
 
