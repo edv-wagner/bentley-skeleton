@@ -67,7 +67,12 @@ final class ChangeUserStatusControllerTest extends ApiTestCase
         // The refresh cookie is dead, so the session cannot be renewed.
         $this->logOut();
         foreach ($targetCookies as $cookie) {
-            $this->client->getCookieJar()->set($cookie);
+            // Without the access cookie: a revoked access token is refused before the refresh
+            // endpoint is reached (ADR-0048), which would leave this test proving nothing
+            // about the refresh token it is here to check.
+            if ($cookie->getName() !== $this->authCookies->accessName()) {
+                $this->client->getCookieJar()->set($cookie);
+            }
         }
 
         $this->json('POST', '/api/v1/auth/refresh', [], $this->csrfHeader());

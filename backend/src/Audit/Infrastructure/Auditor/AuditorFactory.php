@@ -41,16 +41,24 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 final readonly class AuditorFactory
 {
     /**
-     * Columns never written to the audit store.
+     * Fields never written to the audit store.
      *
-     * An audit trail is read by more people than the user table is, and a password hash or a
-     * token hash copied into it is the same secret in a second, less-guarded place.
+     * An audit trail is read by more people than the user table is, and a password hash, a token
+     * hash or a TOTP ciphertext copied into it is the same secret in a second, less-guarded place.
+     *
+     * Despite the option's name (`ignored_columns`), the auditor compares these with DOCTRINE FIELD
+     * NAMES, the property names of the entity. The list used to hold the column names
+     * (`password_hash`), which never match anything, so nothing was ignored. A field that holds a
+     * secret is named here by its property.
      *
      * @var list<string>
      */
-    private const array IGNORED_COLUMNS = [
-        'password_hash',
-        'token_hash',
+    private const array IGNORED_FIELDS = [
+        'passwordHash',
+        'tokenHash',
+        'codeHash',
+        'totpSecretEncrypted',
+        'totpSecretEncryptedProvisional',
     ];
 
     /**
@@ -85,7 +93,7 @@ final readonly class AuditorFactory
         $provider = new DoctrineProvider(new DoctrineConfiguration([
             'table_prefix' => '',
             'table_suffix' => '_audit',
-            'ignored_columns' => self::IGNORED_COLUMNS,
+            'ignored_columns' => self::IGNORED_FIELDS,
             'entities' => array_fill_keys($this->auditedEntities, []),
             // The bundle's HTML viewer, which this application has no use for.
             'viewer' => false,

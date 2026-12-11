@@ -7,6 +7,7 @@ namespace App\Tests\Unit\Acl\Double;
 use App\Acl\Domain\AclEntry;
 use App\Acl\Domain\AclEntryRepository;
 use App\Acl\Domain\AclSubjectType;
+use App\Acl\Domain\ResourceRef;
 use App\Acl\Domain\SubjectSet;
 use Symfony\Component\Uid\Uuid;
 
@@ -30,7 +31,7 @@ final class InMemoryAclEntryRepository implements AclEntryRepository
     public function findCandidates(
         SubjectSet $subjects,
         string $resourceClass,
-        array $resourceIds,
+        array $resourceChain,
         string $permissionName,
     ): array {
         $wanted = [];
@@ -38,10 +39,8 @@ final class InMemoryAclEntryRepository implements AclEntryRepository
             $wanted[$type->value.':'.$id->toRfc4122()] = true;
         }
 
-        $ids = array_map(static fn (Uuid $id): string => $id->toRfc4122(), $resourceIds);
-
-        return array_values(array_filter($this->entries, static function (AclEntry $e) use ($wanted, $resourceClass, $ids, $permissionName): bool {
-            if ($e->resourceClass() !== $resourceClass || $e->permission()->name() !== $permissionName) {
+        return array_values(array_filter($this->entries, static function (AclEntry $e) use ($wanted, $resourceClass, $resourceChain, $permissionName): bool {
+            if ($e->permission()->name() !== $permissionName) {
                 return false;
             }
 
@@ -49,8 +48,13 @@ final class InMemoryAclEntryRepository implements AclEntryRepository
                 return false;
             }
 
-            // Class-level entries are always candidates; object entries only for ids in scope.
-            return $e->isClassLevel() || \in_array($e->resourceId()?->toRfc4122(), $ids, true);
+            // Class-level entries are candidates for the checked class; object entries only
+            // for an object in the chain, matched by that object's own class and id.
+            if ($e->isClassLevel()) {
+                return $e->resourceClass() === $resourceClass;
+            }
+
+            return array_any($resourceChain, static fn (ResourceRef $ref): bool => $ref->matches($e));
         }));
     }
 

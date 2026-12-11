@@ -28,9 +28,22 @@ This is the decision that determines whether the limit works.
 
 - **Per user** — the default for authenticated endpoints.
 - **Per IP** — for anonymous endpoints, but remember NAT: an office shares one address.
-- **Per IP *and* per identifier** — what `login` does. Keyed on IP alone, an attacker
-  rotates addresses; keyed on username alone, they spray many accounts from one host. Both
-  together closes each gap.
+- **Per IP *and* per identifier** — the tight bucket for credentials (`keyedBy: 'ip+payload'`).
+  One address trying one account fills only its own bucket. It bounds neither of the other
+  two attacks, since a new username or a new address is a new, empty bucket.
+- **Per IP alone, and per identifier alone, as well** (ADR-0050). `#[RateLimit]` is repeatable:
+  declare one attribute per thing an attacker can vary, and the request is refused when any of
+  them refuses. An address bucket bounds spraying many identifiers from one host; an
+  identifier bucket bounds one identifier tried from many addresses. **An identifier bucket is
+  shared by everyone who names the identifier, so make it larger than anything one address can
+  send**: if one address can fill it, anyone who knows the identifier can use it to keep its
+  owner out.
+- **Count only failures, when a limit is about guessing** (ADR-0051). `#[RateLimit(..., onlyFailures: true)]`
+  refuses a request up front if the budget is spent, but spends a token only when the endpoint
+  answers 401. Use it where many legitimate callers share one key (the address `login_ip` counts,
+  behind a shared NAT) and a correct request is no evidence of abuse. Spending is a second step after
+  the check, so it is soft by the number of requests in flight; do not use it where the bound must
+  hold to the request.
 
 Anything keyed on IP is wrong unless `TRUSTED_PROXIES` is configured correctly — behind a
 load balancer every client otherwise appears to share the balancer's address, and one user

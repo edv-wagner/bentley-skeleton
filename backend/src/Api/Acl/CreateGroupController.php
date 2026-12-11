@@ -37,7 +37,7 @@ final readonly class CreateGroupController
         #[MapRequestPayload]
         CreateGroupRequest $request,
     ): JsonResponse {
-        $result = ($this->createGroup)($request->name, $request->description);
+        $result = ($this->createGroup)($request->name, $request->description, $actor->id());
 
         return new JsonResponse(CreateGroupResponse::from($result), JsonResponse::HTTP_CREATED);
     }

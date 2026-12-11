@@ -50,17 +50,33 @@ final class UserAclVersionProvider implements AclVersionProvider
 
     public function bumpAll(array $userIds): void
     {
-        foreach ($userIds as $userId) {
-            $user = $this->users->findById($userId);
+        // Whatever the caller has changed and not yet flushed goes out first, as it did when this
+        // method was a flush: the refresh below replaces the entity with the stored row.
+        $this->em->flush();
 
-            if (!$user instanceof User) {
+        foreach ($userIds as $userId) {
+            // One UPDATE that adds one, so bumps that run at the same time each count: writing
+            // "the version I read, plus one" back would give two of them the same next version
+            // (ADR-0050). Nothing is returned for an account that does not exist.
+            $version = $this->em->getConnection()->fetchOne(
+                'UPDATE "user" SET acl_version = acl_version + 1 WHERE id = :id RETURNING acl_version',
+                ['id' => $userId->toRfc4122()],
+            );
+
+            if (!\is_int($version)) {
+                unset($this->memo[$userId->toRfc4122()]);
+
                 continue;
             }
 
-            $user->bumpAclVersion();
-            unset($this->memo[$userId->toRfc4122()]);
-        }
+            // The copy this request holds would otherwise answer `versionFor` with the old value.
+            $managed = $this->em->getUnitOfWork()->tryGetById($userId, User::class);
 
-        $this->em->flush();
+            if ($managed instanceof User) {
+                $this->em->refresh($managed);
+            }
+
+            $this->memo[$userId->toRfc4122()] = $version;
+        }
     }
 }

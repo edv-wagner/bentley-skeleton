@@ -200,6 +200,22 @@ If a migration is *not* safely reversible, the honest answer is roll forward wit
 docker compose -f compose.yaml -f compose.prod.yaml --profile backup run --rm pg-backup
 ```
 
+A dump holds everything in the database: password hashes, the encrypted TOTP secrets, the
+recovery-code hashes and the whole audit trail. Treat it like the secrets in `docker/secrets/`.
+The `pg-backup` service writes it with `umask 077`, so a new file is `0600` and owned by root.
+The directory is yours to protect: create `BACKUP_DIR` (default `./backups`) before the first run,
+owned by the account that runs the backups and closed to everyone else, and check an existing one.
+
+```bash
+install -d -m 0700 "${BACKUP_DIR:-./backups}"
+chmod 0700 "${BACKUP_DIR:-./backups}"        # an existing directory
+chmod 0600 "${BACKUP_DIR:-./backups}"/*.dump   # dumps written before this was set up
+```
+
+Docker creates a bind-mounted directory that does not exist as `root` with the default mode
+(`0755`), which is why the directory has to exist, with the right mode, before the first run.
+Copy dumps off the host only to storage that is encrypted and access-controlled.
+
 **Practise the restore.** An untested backup is a hope, not a backup:
 
 ```bash

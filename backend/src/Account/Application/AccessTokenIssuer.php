@@ -31,8 +31,8 @@ interface AccessTokenIssuer
     public function issueChallenge(Uuid $userId, string $username, int $aclVersion): string;
 
     /**
-     * @return array{sub: string, username: string, roles: list<string>, perm_v: int, amr: list<string>, mfa: ?string}|null
-     *                                                                                                                      null if absent, malformed, expired or badly signed
+     * @return array{sub: string, username: string, roles: list<string>, perm_v: int, amr: list<string>, mfa: ?string, iat: int}|null
+     *                                                                                                                                null if absent, malformed, expired or badly signed
      */
     public function decode(string $token): ?array;
 

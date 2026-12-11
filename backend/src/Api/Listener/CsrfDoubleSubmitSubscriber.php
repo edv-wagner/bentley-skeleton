@@ -34,14 +34,23 @@ use Symfony\Component\HttpKernel\Event\RequestEvent;
  * a parameter in it (/api/v1/admin/users/{id}) — and a list that silently fails to cover new
  * endpoints is worse than no list, since nothing reports the gap.
  *
- * Safe methods are exempt, as is a request that presents no CSRF cookie at all: see
- * tokensMatch() for why only a mismatch is treated as an attack.
+ * Safe methods are exempt, as is a request that presents no credential and no CSRF cookie: see
+ * tokensMatch() for why a missing cookie is only excused when nothing is being protected.
  */
 #[AsEventListener(event: RequestEvent::class, priority: 8)]
 final readonly class CsrfDoubleSubmitSubscriber
 {
     /** Everything under here acts on cookie-borne credentials, so it needs a second proof. */
     private const string PROTECTED_PREFIX = '/api/v1/';
+
+    /**
+     * The two requests that must work for someone whose CSRF cookie is gone while a stale
+     * credential cookie is not: signing in replaces every cookie, and signing out clears them.
+     * Refusing either would strand the client with cookies it cannot get rid of, because the
+     * credential cookies are HttpOnly. A mismatching token is still refused here; only the
+     * absence of the cookie is excused, and neither endpoint acts on an existing session.
+     */
+    private const array RECOVERY_PATHS = ['/api/v1/auth/login', '/api/v1/auth/logout'];
 
     public function __construct(private AuthCookies $cookies, private bool $enabled = true)
     {
@@ -68,15 +77,34 @@ final readonly class CsrfDoubleSubmitSubscriber
     {
         $cookie = $request->cookies->get($this->cookies->csrfName());
 
-        // A missing cookie means no session was ever established, which the endpoint itself
-        // rejects far more informatively. Only a MISMATCH is treated as an attack.
         if (!\is_string($cookie) || '' === $cookie) {
-            return true;
+            // No CSRF cookie is excused only when there is nothing to protect: no session was
+            // ever established, and the endpoint says so far more informatively. A browser
+            // that holds an access or refresh cookie is sending a credential automatically, so
+            // a missing token is exactly what a forged request looks like. That covers the MFA
+            // window (the challenge rides in an access cookie), and a refresh cookie planted by
+            // a sibling subdomain, which would otherwise start a session in the attacker's
+            // account (ADR-0053).
+            return !$this->carriesACredential($request)
+                || \in_array($request->getPathInfo(), self::RECOVERY_PATHS, true);
         }
 
         $header = $request->headers->get(AuthCookies::CSRF_HEADER);
 
         return \is_string($header) && hash_equals($cookie, $header);
+    }
+
+    private function carriesACredential(Request $request): bool
+    {
+        foreach ([$this->cookies->accessName(), $this->cookies->refreshName()] as $name) {
+            $value = $request->cookies->get($name);
+
+            if (\is_string($value) && '' !== $value) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isProtected(Request $request): bool

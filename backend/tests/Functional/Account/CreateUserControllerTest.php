@@ -70,6 +70,32 @@ final class CreateUserControllerTest extends ApiTestCase
     }
 
     /**
+     * Erasure used to rename an account to `erased-<id>`, so a name like that could be taken in
+     * advance by anyone who could create one and knew a victim's id, and the victim's erasure then
+     * failed on the unique constraint. The prefix belongs to the system.
+     */
+    public function testItRefusesAUsernameThatLooksLikeAnErasurePlaceholder(): void
+    {
+        $this->logIn($this->creator());
+
+        $this->json('POST', '/api/v1/admin/users', ['username' => 'erased-01a260e6-5991-7df8-a8fa-2f13d34ed3eb'], $this->csrfHeader());
+
+        self::assertResponseStatusCodeSame(422);
+    }
+
+    public function testItRefusesRenamingAnAccountToAnErasurePlaceholder(): void
+    {
+        $target = $this->createUser('renamed');
+        $this->logIn($this->createDelegate('renamer', PermissionCatalog::USER_UPDATE));
+
+        $this->json('PATCH', '/api/v1/admin/users/'.$target->id()->toRfc4122(), ['username' => 'Erased:'.$target->id()->toRfc4122()], $this->csrfHeader());
+        self::assertResponseStatusCodeSame(422);
+
+        $this->json('PATCH', '/api/v1/admin/users/'.$target->id()->toRfc4122(), ['username' => 'erased-by-hand'], $this->csrfHeader());
+        self::assertResponseStatusCodeSame(422);
+    }
+
+    /**
      * An admin form must say so — otherwise the operator waits for an account that never appears.
      */
     public function testItRefusesADuplicateUsernameExplicitly(): void

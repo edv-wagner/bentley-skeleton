@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Infrastructure\Http;
 
+use Closure;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -22,9 +23,14 @@ use Symfony\Contracts\HttpClient\ResponseStreamInterface;
  *
  *  1. **An egress allow-list**, when configured. Nothing else is reachable at all. This is the
  *     real control; the rest is defence for when the list is deliberately open.
- *  2. **Resolve-then-check.** The hostname is resolved and every address it yields is checked
- *     against private, loopback, link-local and unique-local ranges. A hostname check alone is
- *     useless: `evil.example.com` can simply have an A record of 169.254.169.254.
+ *  2. **Resolve, check, then connect to what was checked.** The hostname is resolved once and
+ *     every address it yields is checked against the IANA special-purpose ranges
+ *     (PublicAddressFilter). A hostname check alone is useless: `evil.example.com` can simply
+ *     have an A record of 169.254.169.254. And the checked answer is then *pinned* with the
+ *     transport's `resolve` option, so the connection goes to the address that passed. Without
+ *     that the transport would look the name up again, and a name that answers differently the
+ *     second time (DNS rebinding, a one-second TTL) would connect to something never checked.
+ *     The URL, and with it the Host header and the TLS server name, stays the original.
  *
  * Redirects are followed by the transport, not by us, so `max_redirects` is forced to 0 and a
  * redirect is surfaced instead — otherwise a permitted host could bounce us to a forbidden one
@@ -34,13 +40,19 @@ use Symfony\Contracts\HttpClient\ResponseStreamInterface;
 final readonly class SsrfGuardedHttpClient implements HttpClientInterface
 {
     /**
-     * @param list<string> $allowedHosts exact hostnames; empty means "no allow-list, rely on
-     *                                   the address checks"
+     * @param list<string>                                 $allowedHosts exact hostnames; empty means "no allow-list,
+     *                                                                   rely on the address checks"
+     * @param (Closure(string): (list<string>|false))|null $resolver     the DNS lookup: every A and AAAA answer
+     *                                                                   for a name, or false when there is none.
+     *                                                                   Injectable because the whole defence is
+     *                                                                   about what the name answers *when*.
      */
     public function __construct(
         private HttpClientInterface $inner,
         private LoggerInterface $logger,
         private array $allowedHosts = [],
+        private ?Closure $resolver = null,
+        private PublicAddressFilter $filter = new PublicAddressFilter(),
     ) {
     }
 
@@ -49,7 +61,14 @@ final readonly class SsrfGuardedHttpClient implements HttpClientInterface
      */
     public function request(string $method, string $url, array $options = []): ResponseInterface
     {
-        $this->assertAllowed($url);
+        $pinned = $this->assertAllowed($url);
+
+        if (null !== $pinned) {
+            // Overrides a caller-supplied entry for the same host: the checked address wins.
+            $resolve = \is_array($options['resolve'] ?? null) ? $options['resolve'] : [];
+            $resolve[$pinned[0]] = $pinned[1];
+            $options['resolve'] = $resolve;
+        }
 
         // The transport must not follow a redirect: the destination would not have been
         // checked. See the class docblock.
@@ -68,10 +87,14 @@ final readonly class SsrfGuardedHttpClient implements HttpClientInterface
      */
     public function withOptions(array $options): static
     {
-        return new self($this->inner->withOptions($options), $this->logger, $this->allowedHosts);
+        return new self($this->inner->withOptions($options), $this->logger, $this->allowedHosts, $this->resolver, $this->filter);
     }
 
-    private function assertAllowed(string $url): void
+    /**
+     * @return array{string, string}|null the host and the checked address to connect to, or null
+     *                                    for a literal address, which needs no lookup
+     */
+    private function assertAllowed(string $url): ?array
     {
         $parts = parse_url($url);
         $scheme = strtolower((string) ($parts['scheme'] ?? ''));
@@ -91,11 +114,35 @@ final readonly class SsrfGuardedHttpClient implements HttpClientInterface
             $this->refuse($url, \sprintf('host "%s" is not in the egress allow-list', $host));
         }
 
-        foreach ($this->resolve($host) as $address) {
-            if (!$this->isPublicAddress($address)) {
+        // parse_url keeps the brackets of an IPv6 literal; the address itself has none.
+        $host = trim($host, '[]');
+        $addresses = $this->resolve($host);
+
+        foreach ($addresses as $address) {
+            if (!$this->filter->isPublic($address)) {
                 $this->refuse($url, \sprintf('host "%s" resolves to the non-public address %s', $host, $address));
             }
         }
+
+        if (false !== filter_var($host, \FILTER_VALIDATE_IP)) {
+            return null;
+        }
+
+        return [strtolower($host), $this->preferIpv4($addresses)];
+    }
+
+    /**
+     * @param list<string> $addresses
+     */
+    private function preferIpv4(array $addresses): string
+    {
+        foreach ($addresses as $address) {
+            if (false !== filter_var($address, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4)) {
+                return $address;
+            }
+        }
+
+        return $addresses[0];
     }
 
     /**
@@ -103,11 +150,27 @@ final readonly class SsrfGuardedHttpClient implements HttpClientInterface
      */
     private function resolve(string $host): array
     {
-        // A literal address needs no lookup — and must still be checked.
+        // A literal address needs no lookup, and must still be checked.
         if (false !== filter_var($host, \FILTER_VALIDATE_IP)) {
             return [$host];
         }
 
+        $addresses = ($this->resolver ?? $this->lookUp(...))($host);
+
+        if (false === $addresses || [] === $addresses) {
+            // Refusing on a failed lookup rather than allowing: an unresolvable host cannot be
+            // fetched anyway, and "we could not check" must never mean "so we allowed it".
+            $this->refuse($host, 'the hostname could not be resolved');
+        }
+
+        return $addresses;
+    }
+
+    /**
+     * @return list<string>|false
+     */
+    private function lookUp(string $host): array|false
+    {
         // dns_get_record emits a warning for an unresolvable name rather than only returning
         // false. Converting warnings to exceptions for this one call keeps the failure on the
         // return path without suppressing it with @, which hides genuine errors too.
@@ -119,10 +182,8 @@ final readonly class SsrfGuardedHttpClient implements HttpClientInterface
             restore_error_handler();
         }
 
-        if (false === $records || [] === $records) {
-            // Refusing on a failed lookup rather than allowing: an unresolvable host cannot be
-            // fetched anyway, and "we could not check" must never mean "so we allowed it".
-            $this->refuse($host, 'the hostname could not be resolved');
+        if (false === $records) {
+            return false;
         }
 
         $addresses = [];
@@ -136,15 +197,6 @@ final readonly class SsrfGuardedHttpClient implements HttpClientInterface
         }
 
         return $addresses;
-    }
-
-    private function isPublicAddress(string $address): bool
-    {
-        return false !== filter_var(
-            $address,
-            \FILTER_VALIDATE_IP,
-            \FILTER_FLAG_NO_PRIV_RANGE | \FILTER_FLAG_NO_RES_RANGE,
-        );
     }
 
     private function refuse(string $url, string $reason): never

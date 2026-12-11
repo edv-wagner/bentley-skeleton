@@ -52,6 +52,20 @@ final class AccountException extends RuntimeException implements DomainProblem
         return new self('The username or password is incorrect.', ProblemKind::Unauthenticated);
     }
 
+    /**
+     * A signed-in user was asked to prove who they are again, and did not.
+     *
+     * One message for a wrong password, a missing or wrong code and a replayed one: the caller
+     * holds a session, so there is no account to hide, but telling them which half was right
+     * would let a thief with the cookies guess the two secrets one after the other. A 403 and
+     * not a 401, because the session itself is fine, and the SPA answers a 401 by trying to
+     * refresh it and replaying the request.
+     */
+    public static function reauthenticationFailed(): self
+    {
+        return new self('The password or the authentication code is incorrect.', ProblemKind::Forbidden);
+    }
+
     public static function accountLocked(DateTimeImmutable $until): self
     {
         return new self(\sprintf(
@@ -159,6 +173,21 @@ final class AccountException extends RuntimeException implements DomainProblem
     public static function cannotChangeOwnStatus(): self
     {
         return new self('You cannot change the status of your own account.', ProblemKind::Conflict);
+    }
+
+    /**
+     * An administrator may not use the administrative reset routes on their own account.
+     *
+     * The self-service routes ask for the current password, and for a second factor where one
+     * is enrolled. The administrative ones ask for neither, because they exist for somebody
+     * else's account; pointing them at one's own turns a stolen session into the account.
+     */
+    public static function cannotAdministerOwnAccount(): self
+    {
+        return new self(
+            'Use your account settings to change your own password or second factor.',
+            ProblemKind::Conflict,
+        );
     }
 
     public static function accountIsAnonymised(): self

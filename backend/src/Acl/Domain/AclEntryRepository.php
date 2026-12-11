@@ -22,17 +22,20 @@ interface AclEntryRepository
      * fifty rows would otherwise issue hundreds of queries. The tier logic is then applied in
      * memory by PermissionResolver, where it is also testable without a database.
      *
-     * Class-level entries (resource_id IS NULL) are always included — they are the last tier
-     * of every check.
+     * Class-level entries (resource_id IS NULL) are always included, for the checked object's
+     * own class — they are the last tier of every check. An object-level entry is included when
+     * it names one of the chain's objects by *that object's* class and id: an entry on a folder
+     * is stored as (Folder, folderId), so matching ancestors under the child's class would never
+     * find it.
      *
-     * @param list<Uuid> $resourceIds the object plus its ACL ancestors, most specific first
+     * @param list<ResourceRef> $resourceChain the object plus its ACL ancestors, most specific first
      *
      * @return list<AclEntry>
      */
     public function findCandidates(
         SubjectSet $subjects,
         string $resourceClass,
-        array $resourceIds,
+        array $resourceChain,
         string $permissionName,
     ): array;
 

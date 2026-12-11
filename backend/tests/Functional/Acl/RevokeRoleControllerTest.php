@@ -44,6 +44,8 @@ final class RevokeRoleControllerTest extends ApiTestCase
         $revoker = $this->revoker();
         $target = $this->createUser('target');
         $this->grantRolePermission(self::TARGET_ROLE, PermissionCatalog::ROLE_READ);
+        // The revoker must hold what it takes away (ADR-0047), so it holds role.read too.
+        $this->grantRolePermission(self::REVOKER_ROLE, PermissionCatalog::ROLE_READ);
         $this->assignRole($target, self::TARGET_ROLE);
 
         $this->logIn($target);

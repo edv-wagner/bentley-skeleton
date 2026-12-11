@@ -27,6 +27,17 @@ class User
     private ?DateTimeImmutable $lockedUntil = null;
 
     /**
+     * Failed sign-ins in the hour that began at {@see $failureWindowStartedAt}: the account's own
+     * ceiling, which bounds guessing spread over many sources (ADR-0050). Moved only by the
+     * database, in the same statement as {@see $failedLoginCount}.
+     */
+    #[ORM\Column(type: 'integer', options: ['default' => 0])]
+    private int $failureWindowCount = 0;
+
+    #[ORM\Column(type: 'datetime_immutable', nullable: true)]
+    private ?DateTimeImmutable $failureWindowStartedAt = null;
+
+    /**
      * Bumped whenever anything that could change this user's effective permissions changes:
      * a role, a group membership, an ACE.
      *
@@ -69,6 +80,30 @@ class User
      */
     #[ORM\Column(type: 'boolean')]
     private bool $mfaRequired = false;
+
+    /**
+     * Tokens issued before this instant no longer count (ADR-0048).
+     *
+     * Set by everything that must end a session immediately: suspension, "sign out everywhere",
+     * an administrator's password or MFA reset and a password change. NULL means nothing has
+     * ever been revoked. It only ever moves forward, so a later, smaller cutoff can never
+     * resurrect a token an earlier revocation killed.
+     *
+     * Whole seconds, because that is the resolution of a JWT's `iat` and of this column.
+     */
+    #[ORM\Column(type: 'datetime_immutable', nullable: true)]
+    private ?DateTimeImmutable $tokensValidAfter = null;
+
+    /**
+     * The TOTP time step of the last code that was accepted, or NULL when none has been.
+     *
+     * A code is accepted only for a step strictly after this one (RFC 6238 section 5.2), which is
+     * what makes a code that was observed worthless afterwards. Moved only by a conditional UPDATE
+     * ({@see UserRepository::advanceTotpTimestep()}), never by assigning it here, so two requests
+     * presenting the same code cannot both advance it.
+     */
+    #[ORM\Column(type: 'integer', nullable: true)]
+    private ?int $lastTotpTimestep = null;
 
     // Roles and group memberships are deliberately NOT modelled here.
     //
@@ -140,6 +175,11 @@ class User
         return $this->passwordChangedAt;
     }
 
+    public function tokensValidAfter(): ?DateTimeImmutable
+    {
+        return $this->tokensValidAfter;
+    }
+
     public function isLockedAt(DateTimeImmutable $now): bool
     {
         return $this->lockedUntil instanceof DateTimeImmutable && $this->lockedUntil > $now;
@@ -155,6 +195,16 @@ class User
         return $this->failedLoginCount;
     }
 
+    public function failuresInCurrentWindow(): int
+    {
+        return $this->failureWindowCount;
+    }
+
+    public function failureWindowStartedAt(): ?DateTimeImmutable
+    {
+        return $this->failureWindowStartedAt;
+    }
+
     public function totpSecretEncrypted(): ?string
     {
         return $this->totpSecretEncrypted;
@@ -163,6 +213,11 @@ class User
     public function totpSecretEncryptedProvisional(): ?string
     {
         return $this->totpSecretEncryptedProvisional;
+    }
+
+    public function lastTotpTimestep(): ?int
+    {
+        return $this->lastTotpTimestep;
     }
 
     public function isMfaRequired(): bool
@@ -212,6 +267,8 @@ class User
     {
         $this->totpSecretEncrypted = null;
         $this->totpSecretEncryptedProvisional = null;
+        // The step belonged to the secret that is gone; a new secret starts its own history.
+        $this->lastTotpTimestep = null;
     }
 
     public function requireMfa(): void
@@ -239,12 +296,6 @@ class User
         $this->username = $username;
     }
 
-    public function recordFailedLogin(DateTimeImmutable $lockedUntil): void
-    {
-        ++$this->failedLoginCount;
-        $this->lockedUntil = $lockedUntil;
-    }
-
     public function recordSuccessfulLogin(): void
     {
         $this->failedLoginCount = 0;
@@ -255,6 +306,56 @@ class User
     {
         $this->passwordHash = $passwordHash;
         $this->passwordChangedAt = $now;
+    }
+
+    /**
+     * Stop honouring every token issued before `$cutoff`.
+     *
+     * Pass the instant a revocation takes effect. A token is refused when it was issued in a
+     * strictly earlier second than the cutoff, so a cutoff of "the next full second" also
+     * refuses a token minted a few milliseconds before the revocation in the same second, and
+     * a cutoff of "this second" spares tokens issued in it. See {@see self::acceptsTokenIssuedAt()}.
+     */
+    public function refuseTokensIssuedBefore(DateTimeImmutable $cutoff): void
+    {
+        $cutoff = $cutoff->setTimestamp($cutoff->getTimestamp());
+
+        if (!$this->tokensValidAfter instanceof DateTimeImmutable || $cutoff > $this->tokensValidAfter) {
+            $this->tokensValidAfter = $cutoff;
+        }
+    }
+
+    /**
+     * May an access token issued at `$issuedAt` (Unix seconds) still act for this account?
+     *
+     * Not when the account cannot sign in, and not when the token predates the revocation
+     * marker. Equality passes: the marker is the first second a token may carry.
+     */
+    public function acceptsTokenIssuedAt(int $issuedAt): bool
+    {
+        if (!$this->status->canAuthenticate()) {
+            return false;
+        }
+
+        return !$this->tokensValidAfter instanceof DateTimeImmutable || $issuedAt >= $this->tokensValidAfter->getTimestamp();
+    }
+
+    /**
+     * May a refresh-token family that began at `$startedAt` still be renewed?
+     *
+     * A family that began before the password last changed, or before the revocation marker, is
+     * a session the account's owner has already ended — however it came to outlive the bulk
+     * revocation that should have reached it.
+     */
+    public function acceptsSessionStartedAt(DateTimeImmutable $startedAt): bool
+    {
+        $startedTs = $startedAt->getTimestamp();
+
+        if ($startedTs < $this->passwordChangedAt->getTimestamp()) {
+            return false;
+        }
+
+        return !$this->tokensValidAfter instanceof DateTimeImmutable || $startedTs >= $this->tokensValidAfter->getTimestamp();
     }
 
     public function suspend(): void
@@ -270,8 +371,10 @@ class User
     /**
      * Invalidate every cached permission decision for this user.
      *
-     * Called by the Acl context whenever a grant changes. Cheap on purpose: an integer
-     * increment, no cache traversal, safe under concurrency.
+     * Moves this copy only. The application bumps the stored version with one UPDATE that adds
+     * one (`UserAclVersionProvider`), because an increment made here is written back as an
+     * absolute value, and two of them that read the same version write the same next one
+     * (ADR-0050). This exists for code that builds a user in memory.
      */
     public function bumpAclVersion(): void
     {
@@ -287,6 +390,7 @@ class User
         // An erased account leaves no second factor behind either.
         $this->totpSecretEncrypted = null;
         $this->totpSecretEncryptedProvisional = null;
+        $this->lastTotpTimestep = null;
         $this->mfaRequired = false;
     }
 }

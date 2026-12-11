@@ -20,6 +20,7 @@ final readonly class CreateUserRequest
         #[Assert\NotBlank]
         #[Assert\Length(min: 3, max: 64)]
         #[Assert\Regex('/^[A-Za-z0-9._-]+$/')]
+        #[Assert\Regex(pattern: '/^erased/i', message: 'A username may not start with "erased": the system uses that prefix for accounts that were erased.', match: false)]
         public string $username = '',
     ) {
     }

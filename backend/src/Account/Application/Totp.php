@@ -25,8 +25,13 @@ interface Totp
     public function provisioningUri(string $label, string $secret): string;
 
     /**
-     * Verify a 6-digit code against the secret, allowing the ±1 time window that
-     * authenticator apps and clocks drifting apart need.
+     * Verify a 6-digit code against the secret, within the tolerance clocks drifting apart need.
+     *
+     * @return int|null the time step the code belongs to (seconds since the epoch divided by the
+     *                  period), or null when it does not match. The caller records the step and
+     *                  refuses one at or before it later: that is what stops a code that was
+     *                  accepted once from being accepted again (RFC 6238 section 5.2). Whether a
+     *                  code has been used is not something a verifier that holds no state can say.
      */
-    public function verify(string $secret, string $code): bool;
+    public function verify(string $secret, string $code): ?int;
 }

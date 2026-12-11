@@ -24,13 +24,13 @@ export const createGroup = (name: string, description: string | null) =>
   api.post<AdminGroupDetail>('/api/v1/admin/groups', { name, description })
 
 export const updateGroup = (id: string, name: string, description: string | null) =>
-  api.patch<AdminGroupDetail>(`/api/v1/admin/groups/${id}`, { name, description })
+  api.patch<AdminGroupDetail>(`/api/v1/admin/groups/${encodeURIComponent(id)}`, { name, description })
 
 export const setGroupRoles = (id: string, roles: string[]) =>
-  api.put<AdminGroupDetail>(`/api/v1/admin/groups/${id}/roles`, { roles })
+  api.put<AdminGroupDetail>(`/api/v1/admin/groups/${encodeURIComponent(id)}/roles`, { roles })
 
 export const setGroupMembers = (id: string, members: string[]) =>
-  api.put<AdminGroupDetail>(`/api/v1/admin/groups/${id}/members`, { members })
+  api.put<AdminGroupDetail>(`/api/v1/admin/groups/${encodeURIComponent(id)}/members`, { members })
 
 export interface GroupMember {
   id: string
@@ -39,7 +39,7 @@ export interface GroupMember {
 
 /** The current membership, so the members picker opens with the right boxes ticked. */
 export const listGroupMembers = (id: string) =>
-  api.get<Paginated<GroupMember>>(`/api/v1/admin/groups/${id}/members`)
+  api.get<Paginated<GroupMember>>(`/api/v1/admin/groups/${encodeURIComponent(id)}/members`)
 
 export const deleteGroup = (id: string) =>
-  api.delete<{ name: string; deleted: boolean }>(`/api/v1/admin/groups/${id}`)
+  api.delete<{ name: string; deleted: boolean }>(`/api/v1/admin/groups/${encodeURIComponent(id)}`)

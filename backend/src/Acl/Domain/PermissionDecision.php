@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Acl\Domain;
 
+use DateTimeImmutable;
+
 /**
  * The outcome of a permission check, with the reasoning attached.
  *
@@ -18,6 +20,12 @@ final readonly class PermissionDecision
         public AclTier $tier,
         public ?AclEntry $decidedBy = null,
         public ?string $note = null,
+        /**
+         * The instant after which this answer can change on its own: the earliest `expiresAt`
+         * among the entries that were live when it was made. Null when nothing in it is
+         * time-boxed. A cache must not keep the answer past it.
+         */
+        public ?DateTimeImmutable $validUntil = null,
     ) {
     }
 
@@ -29,6 +37,11 @@ final readonly class PermissionDecision
     public static function denied(AclTier $tier, ?AclEntry $entry = null, ?string $note = null): self
     {
         return new self(false, $tier, $entry, $note);
+    }
+
+    public function withValidUntil(?DateTimeImmutable $validUntil): self
+    {
+        return new self($this->granted, $this->tier, $this->decidedBy, $this->note, $validUntil);
     }
 
     /** A sentence a human can read in an admin screen. */

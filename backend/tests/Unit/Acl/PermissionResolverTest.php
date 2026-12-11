@@ -66,7 +66,7 @@ final class PermissionResolverTest extends TestCase
             $this->roles,
             $this->subjects,
             $this->clock,
-            new AclCache(new ArrayAdapter(), new StubAclVersionProvider()),
+            new AclCache(new ArrayAdapter(), new StubAclVersionProvider(), $this->clock),
         );
     }
 
@@ -136,7 +136,7 @@ final class PermissionResolverTest extends TestCase
     {
         $folder = new Folder();
         $note = new Note($folder);
-        $this->grant(AclSubjectType::User, $this->userId, $folder->id());
+        $this->grant(AclSubjectType::User, $this->userId, $folder->id(), resourceClass: Folder::class);
 
         self::assertTrue($this->resolver->isGranted($this->userId, self::PERMISSION, $note));
     }
@@ -145,7 +145,7 @@ final class PermissionResolverTest extends TestCase
     {
         $folder = new Folder();
         $note = new Note($folder);
-        $this->grant(AclSubjectType::User, $this->userId, $folder->id());
+        $this->grant(AclSubjectType::User, $this->userId, $folder->id(), resourceClass: Folder::class);
 
         self::assertSame(AclTier::Inherited, $this->resolver->explain($this->userId, self::PERMISSION, $note)->tier);
     }
@@ -154,7 +154,7 @@ final class PermissionResolverTest extends TestCase
     {
         $folder = new Folder();
         $note = new Note($folder);
-        $this->grant(AclSubjectType::User, $this->userId, $folder->id(), AclEffect::Allow);
+        $this->grant(AclSubjectType::User, $this->userId, $folder->id(), AclEffect::Allow, resourceClass: Folder::class);
         $this->grant(AclSubjectType::User, $this->userId, $note->id(), AclEffect::Deny);
 
         self::assertFalse($this->resolver->isGranted($this->userId, self::PERMISSION, $note));
@@ -165,7 +165,7 @@ final class PermissionResolverTest extends TestCase
         $grandparent = new Folder();
         $parent = new Folder($grandparent);
         $note = new Note($parent);
-        $this->grant(AclSubjectType::User, $this->userId, $grandparent->id());
+        $this->grant(AclSubjectType::User, $this->userId, $grandparent->id(), resourceClass: Folder::class);
 
         self::assertTrue($this->resolver->isGranted($this->userId, self::PERMISSION, $note));
     }
@@ -175,8 +175,8 @@ final class PermissionResolverTest extends TestCase
         $grandparent = new Folder();
         $parent = new Folder($grandparent);
         $note = new Note($parent);
-        $this->grant(AclSubjectType::User, $this->userId, $grandparent->id(), AclEffect::Allow);
-        $this->grant(AclSubjectType::User, $this->userId, $parent->id(), AclEffect::Deny);
+        $this->grant(AclSubjectType::User, $this->userId, $grandparent->id(), AclEffect::Allow, resourceClass: Folder::class);
+        $this->grant(AclSubjectType::User, $this->userId, $parent->id(), AclEffect::Deny, resourceClass: Folder::class);
 
         self::assertFalse($this->resolver->isGranted($this->userId, self::PERMISSION, $note));
     }
@@ -302,6 +302,30 @@ final class PermissionResolverTest extends TestCase
         self::assertTrue($this->resolver->isGranted($this->userId, self::PERMISSION));
     }
 
+    /**
+     * What a subject-less `#[IsGranted]` does and does not ask (INV-19, ADR-0047).
+     *
+     * With no resource there is no class to look entries up by, so the question is "does a role
+     * carry this permission?" and nothing else: a class-level deny is not consulted. A class name
+     * or an object asks the full question, and the deny wins. This is why single-account admin
+     * endpoints load the account and pass it to the resolver rather than relying on the
+     * attribute alone, and why the cookbook says a missing subject means "role-only".
+     */
+    public function testAClassLevelDenyIsIgnoredWithoutAResourceButHonouredWithOne(): void
+    {
+        $role = new Role('ROLE_EDITOR', $this->clock->now());
+        $this->roles->withRole($role, self::PERMISSION);
+        $this->subjects->define(new SubjectSet($this->userId, roleIds: [$role->id()], roleNames: [$role->name()]));
+        $this->grant(AclSubjectType::User, $this->userId, null, AclEffect::Deny);
+
+        self::assertTrue(
+            $this->resolver->isGranted($this->userId, self::PERMISSION),
+            'No resource means a role-only check: a class-level deny is not consulted.',
+        );
+        self::assertFalse($this->resolver->isGranted($this->userId, self::PERMISSION, Note::class));
+        self::assertFalse($this->resolver->isGranted($this->userId, self::PERMISSION, new Note()));
+    }
+
     // ---------------------------------------------------------------- super admin
 
     public function testSuperAdminBypassesEverythingIncludingAnExplicitDeny(): void
@@ -330,11 +354,12 @@ final class PermissionResolverTest extends TestCase
         ?Uuid $resourceId,
         AclEffect $effect = AclEffect::Allow,
         ?DateTimeImmutable $expiresAt = null,
+        string $resourceClass = Note::class,
     ): void {
         $this->entries->add(new AclEntry(
             $type,
             $subjectId,
-            Note::class,
+            $resourceClass,
             $resourceId,
             $this->permission,
             $effect,

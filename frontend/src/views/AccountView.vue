@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Download, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-vue-next'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { changePassword, confirmMfa, disableMfa, enrolMfa, eraseMyAccount, exportMyData, type MfaEnrollment } from '@/api/auth'
@@ -21,6 +21,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import OtpInput from '@/components/OtpInput.vue'
+import ReauthenticationFields from '@/components/ReauthenticationFields.vue'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import { useCopyToClipboard } from '@/composables/useCopyToClipboard'
@@ -63,7 +64,7 @@ async function submitChangePassword(): Promise<void> {
   busy.value = 'password'
   try {
     await changePassword(currentPassword.value, newPassword.value)
-    passwordNotice.value = 'Ihr Passwort ist geändert. Sie bleiben angemeldet.'
+    passwordNotice.value = 'Ihr Passwort ist geändert. Sie bleiben hier angemeldet, auf allen anderen Geräten wurden Sie abgemeldet.'
     currentPassword.value = ''
     newPassword.value = ''
     confirmNewPassword.value = ''
@@ -113,16 +114,44 @@ async function signOutEverywhere(): Promise<void> {
   }
 }
 
+// --- Erneute Bestätigung (ADR-0052) ---------------------------------------------------------
+//
+// Das zweite Gerät abzuschalten und das Konto zu löschen fragt noch einmal nach dem Passwort und,
+// wenn ein zweiter Faktor eingerichtet ist, nach einem Code. Beide Dialoge teilen sich die Felder;
+// es ist immer nur einer offen, und jedes Öffnen und Schließen leert sie.
+
+const reauthPassword = ref('')
+const reauthCode = ref('')
+const reauthError = ref<string | null>(null)
+const eraseOpen = ref(false)
+const disableOpen = ref(false)
+
+function resetReauth(): void {
+  reauthPassword.value = ''
+  reauthCode.value = ''
+  reauthError.value = null
+}
+
+watch([eraseOpen, disableOpen], resetReauth)
+
+// A code is asked for exactly when a factor is enrolled. Switching it off always is one.
+const reauthIncomplete = computed(
+  () => reauthPassword.value === '' || (mfaEnrolled.value && reauthCode.value.length !== 6),
+)
+
 async function erase(): Promise<void> {
   busy.value = 'erase'
-  error.value = null
+  reauthError.value = null
 
   try {
-    await eraseMyAccount()
+    await eraseMyAccount(reauthPassword.value, mfaEnrolled.value ? reauthCode.value : undefined)
+    eraseOpen.value = false
     auth.onSessionLost()
     await router.push({ name: 'sign-in' })
   } catch (caught) {
-    error.value = caught instanceof ApiError ? caught.message : 'Die Anfrage ist fehlgeschlagen.'
+    // Stays in the dialog: a wrong password is the commonest way to get here, and the person
+    // should be able to try again without typing the confirmation word a second time.
+    reauthError.value = caught instanceof ApiError ? caught.message : 'Die Anfrage ist fehlgeschlagen.'
   } finally {
     busy.value = null
   }
@@ -150,7 +179,6 @@ const confirmCode = ref('')
 const recoveryCodes = ref<string[] | null>(null)
 const mfaError = ref<string | null>(null)
 const mfaBusy = ref<string | null>(null)
-const disableOpen = ref(false)
 
 function mfaMessage(caught: unknown): string {
   return caught instanceof ApiError ? caught.message : 'Die Anfrage ist fehlgeschlagen.'
@@ -224,14 +252,14 @@ async function copyRecoveryCodes(): Promise<void> {
 
 async function confirmDisable(): Promise<void> {
   mfaBusy.value = 'disable'
-  mfaError.value = null
+  reauthError.value = null
 
   try {
-    await disableMfa()
+    await disableMfa(reauthPassword.value, reauthCode.value)
     disableOpen.value = false
     await auth.load()
   } catch (caught) {
-    mfaError.value = mfaMessage(caught)
+    reauthError.value = mfaMessage(caught)
   } finally {
     mfaBusy.value = null
   }
@@ -294,7 +322,7 @@ async function confirmDisable(): Promise<void> {
     <section class="grid gap-4 md:grid-cols-[15rem_1fr] md:gap-8">
       <div>
         <h2 class="text-base font-semibold">Passwort ändern</h2>
-        <p class="mt-1 text-sm text-muted-foreground">Ihre anderen Sitzungen bleiben angemeldet.</p>
+        <p class="mt-1 text-sm text-muted-foreground">Danach sind Sie nur noch auf diesem Gerät angemeldet.</p>
       </div>
       <form
         class="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-card"
@@ -398,7 +426,7 @@ async function confirmDisable(): Promise<void> {
             </Label>
             <Input id="confirm-erase" v-model="confirmErase" autocomplete="off" />
           </div>
-          <Button variant="destructive" :disabled="confirmErase !== 'LÖSCHEN' || busy !== null" @click="erase">
+          <Button variant="destructive" :disabled="confirmErase !== 'LÖSCHEN' || busy !== null" @click="eraseOpen = true">
             Mein Konto löschen
           </Button>
         </div>
@@ -475,8 +503,33 @@ async function confirmDisable(): Promise<void> {
       title="Zwei-Faktor-Anmeldung ausschalten?"
       description="Danach reicht wieder Ihr Passwort. Verlangt Ihre Administration den zweiten Faktor, gilt das weiterhin. Dann können Sie sich ohne ihn nicht mehr anmelden."
       confirm-label="Ausschalten"
+      :confirm-disabled="reauthIncomplete"
       :busy="mfaBusy !== null"
       @confirm="confirmDisable"
-    />
+    >
+      <ReauthenticationFields
+        v-model:password="reauthPassword"
+        v-model:code="reauthCode"
+        :with-code="true"
+        :error="reauthError"
+      />
+    </ConfirmDialog>
+
+    <ConfirmDialog
+      v-model:open="eraseOpen"
+      title="Konto endgültig löschen?"
+      description="Ihr Konto wird anonymisiert und alle Sitzungen enden. Das lässt sich nicht rückgängig machen."
+      confirm-label="Konto löschen"
+      :confirm-disabled="reauthIncomplete"
+      :busy="busy === 'erase'"
+      @confirm="erase"
+    >
+      <ReauthenticationFields
+        v-model:password="reauthPassword"
+        v-model:code="reauthCode"
+        :with-code="mfaEnrolled"
+        :error="reauthError"
+      />
+    </ConfirmDialog>
   </div>
 </template>

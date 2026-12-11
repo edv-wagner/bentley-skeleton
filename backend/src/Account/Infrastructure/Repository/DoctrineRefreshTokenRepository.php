@@ -36,6 +36,24 @@ final readonly class DoctrineRefreshTokenRepository implements RefreshTokenRepos
         $this->em->persist($token);
     }
 
+    public function consume(Uuid $id, Uuid $successorId, DateTimeImmutable $now): bool
+    {
+        $affected = $this->em->createQueryBuilder()
+            ->update(RefreshToken::class, 't')
+            ->set('t.usedAt', ':now')
+            ->set('t.replacedBy', ':successor')
+            ->where('t.id = :id')
+            ->andWhere('t.usedAt IS NULL')
+            ->andWhere('t.revokedAt IS NULL')
+            ->setParameter('now', $now)
+            ->setParameter('successor', $successorId->toRfc4122())
+            ->setParameter('id', $id->toRfc4122())
+            ->getQuery()
+            ->execute();
+
+        return 1 === (int) $affected;
+    }
+
     public function revokeFamily(Uuid $familyId, DateTimeImmutable $now): int
     {
         // Bulk UPDATE rather than loading and mutating entities: this runs at the moment a
@@ -50,6 +68,21 @@ final readonly class DoctrineRefreshTokenRepository implements RefreshTokenRepos
             ->setParameter('familyId', $familyId->toRfc4122())
             ->getQuery()
             ->execute();
+    }
+
+    public function startedAtOfFamily(Uuid $familyId): ?DateTimeImmutable
+    {
+        $row = $this->em->createQueryBuilder()
+            ->select('t.createdAt AS startedAt')
+            ->from(RefreshToken::class, 't')
+            ->where('t.familyId = :familyId')
+            ->setParameter('familyId', $familyId->toRfc4122())
+            ->orderBy('t.createdAt', 'ASC')
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+
+        return \is_array($row) && ($row['startedAt'] ?? null) instanceof DateTimeImmutable ? $row['startedAt'] : null;
     }
 
     public function revokeAllForUser(Uuid $userId, DateTimeImmutable $now): int

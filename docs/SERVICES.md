@@ -23,6 +23,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `ChangePasswordService` | Changes the signed-in user's password after verifying the current one. |
 | `ChangeUserStatusService` | Moves a user account to a new administrative status. |
 | `CompleteSessionService` | Mints a full authenticated session for a user who just proved a factor. |
+| `ConfirmIdentityService` | Re-checks the signed-in user's current credentials before a change that cannot be undone. |
 | `ConfirmTwoFactorService` | Activates the provisional TOTP secret on a valid first code. |
 | `CreateUserService` | Creates a user account with a system-generated temporary password. |
 | `DescribeCurrentUserService` | Assembles the profile the signed-in user's own client needs. |
@@ -32,10 +33,12 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `IssueTwoFactorChallengeService` | Mints the short-lived challenge token for a pending second factor. |
 | `ListActiveSessionsService` | Lists the sessions a user currently has open. |
 | `ListUsersService` | Lists the user accounts a caller is permitted to read. |
+| `LoadAdministeredUserService` | Loads the account an administrator acts on, refusing when the administrator may not act on it. |
 | `MintRecoveryCodesService` | Mints a fresh set of single-use recovery codes for a user. |
+| `RecordFailedSignInService` | Counts a failed sign-in against its source address, locking the source or the account at the limit. |
 | `RefreshSessionService` | Exchanges a valid refresh token for a fresh session. |
 | `ResetUserPasswordService` | Resets a user's password to a new system-generated temporary password. |
-| `RevokeAllSessionsService` | Revokes every refresh-token family belonging to one user. |
+| `RevokeAllSessionsService` | Ends every session of one user immediately. |
 | `RevokeUserSessionsService` | Ends every session belonging to one user at an administrator's request. |
 | `RotateRefreshTokenService` | Exchanges a refresh token for its successor, detecting reuse. |
 | `SignInService` | Turns valid credentials into an authenticated session or an MFA challenge. |
@@ -59,11 +62,14 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | `DeleteRoleService` | Removes a role that is safe to delete. |
 | `EnsureBaselineRolesService` | Guarantees the roles the application cannot function without exist. |
 | `InvalidateAclCachesService` | Invalidates the cached authorization decisions belonging to a set of users. |
+| `LastSuperAdminGuardService` | Refuses a change that would leave the installation without an active super administrator. |
+| `ListClassLevelPermissionsService` | Lists the permissions a user holds on every instance of a class. |
 | `ListGroupMembersService` | Lists the users who belong to one group. |
 | `ListGroupsService` | Lists the groups this application defines. |
 | `ListPermissionsService` | Lists the permissions this application declares. |
 | `ListRolesService` | Lists the roles this application defines. |
 | `PermissionResolver` | Decides whether a subject holds a permission on a resource. |
+| `PrivilegeCeilingService` | Decides whether an actor holds every privilege that a target role or account carries. |
 | `RevokeRoleService` | Takes a role away from a user. |
 | `SetGroupMembersService` | Replaces the membership list of one group. |
 | `SetGroupRolesService` | Replaces the set of roles carried by one group. |
@@ -77,6 +83,7 @@ it, extend that one. If none does, `make service` generates a conforming skeleto
 | Service | Responsibility |
 |---|---|
 | `AuditFacade` | Exposes the Audit context to other contexts as a single narrow surface. |
+| `EraseOwnAccountService` | Anonymises the caller's own account once they have re-confirmed their credentials. |
 | `ErasePersonalDataService` | Anonymises a person's account in response to an erasure request. |
 | `EraseUserService` | Anonymises another person's account at an administrator's request. |
 | `ExportPersonalDataService` | Assembles everything this system holds about one person. |

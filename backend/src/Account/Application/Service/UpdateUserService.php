@@ -23,6 +23,7 @@ final readonly class UpdateUserService
 {
     public function __construct(
         private UserRepository $users,
+        private LoadAdministeredUserService $loadUser,
         private AuditFacade $audit,
         private EntityManagerInterface $em,
     ) {
@@ -30,11 +31,7 @@ final readonly class UpdateUserService
 
     public function __invoke(Uuid $userId, string $username, Uuid $changedBy): User
     {
-        $user = $this->users->findById($userId);
-
-        if (!$user instanceof User) {
-            throw AccountException::noSuchAccount();
-        }
+        $user = ($this->loadUser)($userId, $changedBy, 'user.update');
 
         $username = trim($username);
 

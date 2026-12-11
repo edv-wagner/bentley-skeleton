@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Acl\Application\Service;
 
-use App\Acl\Application\AclFacade;
 use App\Acl\Domain\AclException;
 use App\Acl\Domain\Permission;
 use App\Acl\Domain\PermissionRepository;
@@ -25,14 +24,15 @@ use Symfony\Component\Uid\Uuid;
  *
  * The escalation ceiling below is what stops `permission.grant` from being a synonym for
  * ROLE_SUPER_ADMIN: without it, a caller attaches anything they like to a role they already
- * hold, and awards themselves the rest of the system in two requests.
+ * hold, and awards themselves the rest of the system in two requests. The ceiling is
+ * PrivilegeCeilingService, shared with every other route to the same privilege (ADR-0047).
  */
 final readonly class SetRolePermissionsService
 {
     public function __construct(
         private RoleRepository $roles,
         private PermissionRepository $permissions,
-        private AclFacade $acl,
+        private PrivilegeCeilingService $ceiling,
         private InvalidateAclCachesService $invalidate,
         private AuditFacade $audit,
         private EntityManagerInterface $em,
@@ -55,7 +55,7 @@ final readonly class SetRolePermissionsService
         }
 
         $wanted = $this->resolve($permissionNames);
-        $this->refuseEscalation($wanted, $grantedBy);
+        $this->ceiling->refusePermissions($wanted, $grantedBy);
 
         $before = array_map(static fn (Permission $p): string => $p->name(), $role->permissions());
 
@@ -100,20 +100,5 @@ final readonly class SetRolePermissionsService
         }
 
         return $resolved;
-    }
-
-    /**
-     * @param list<Permission> $wanted
-     */
-    private function refuseEscalation(array $wanted, Uuid $grantedBy): void
-    {
-        foreach ($wanted as $permission) {
-            // isGranted with no resource answers the RBAC question, which is the right one:
-            // "may this caller do it in general?" A super admin short-circuits to true, so the
-            // ceiling never obstructs the person who could bypass it anyway.
-            if (!$this->acl->isGranted($grantedBy, $permission->name())) {
-                throw AclException::cannotGrantWhatYouDoNotHold($permission->name());
-            }
-        }
     }
 }

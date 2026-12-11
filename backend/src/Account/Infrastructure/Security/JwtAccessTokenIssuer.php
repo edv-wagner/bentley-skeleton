@@ -116,7 +116,7 @@ final readonly class JwtAccessTokenIssuer implements AccessTokenIssuer
      *
      * @param array<array-key, mixed> $payload
      *
-     * @return array{sub: string, username: string, roles: list<string>, perm_v: int, amr: list<string>, mfa: ?string}|null
+     * @return array{sub: string, username: string, roles: list<string>, perm_v: int, amr: list<string>, mfa: ?string, iat: int}|null
      */
     private function claimsFrom(array $payload): ?array
     {
@@ -131,6 +131,7 @@ final readonly class JwtAccessTokenIssuer implements AccessTokenIssuer
         $permissionVersion = $payload['perm_v'] ?? 0;
         $amr = $payload['amr'] ?? [];
         $mfa = $payload['mfa'] ?? null;
+        $issuedAt = $payload['iat'] ?? 0;
 
         return [
             'sub' => $sub,
@@ -139,6 +140,10 @@ final readonly class JwtAccessTokenIssuer implements AccessTokenIssuer
             'perm_v' => \is_int($permissionVersion) ? $permissionVersion : 0,
             'amr' => $this->stringList($amr),
             'mfa' => \is_string($mfa) ? $mfa : null,
+            // Kept, not discarded: it is what a revocation marker is compared with (ADR-0048).
+            // A token with no usable `iat` reads as issued at the epoch, so it fails closed
+            // against any marker that exists.
+            'iat' => \is_int($issuedAt) ? $issuedAt : 0,
         ];
     }
 

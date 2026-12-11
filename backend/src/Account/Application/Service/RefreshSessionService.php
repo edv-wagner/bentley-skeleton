@@ -33,12 +33,7 @@ final readonly class RefreshSessionService
         $rotated = ($this->rotate)($presentedToken, $ipAddress, $userAgent);
         $user = $rotated['token']->user();
 
-        if (!$user->status()->canAuthenticate()) {
-            // A suspended account must not be able to refresh its way to a fresh access
-            // token: the check on login would otherwise be bypassable for 30 days.
-            throw AccountException::accountNotActive();
-        }
-
+        // An account that may not sign in was refused by the rotation, before it consumed anything.
         // Roles and acl_version are re-read on every refresh, so a permission change reaches
         // the client within one access-token lifetime at the very latest — and immediately
         // for anything resolved server-side (ADR-0011).

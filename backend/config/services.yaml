@@ -68,6 +68,7 @@ services:
 
     App\Account\Domain\UserRepository: '@App\Account\Infrastructure\Repository\DoctrineUserRepository'
     App\Account\Domain\RefreshTokenRepository: '@App\Account\Infrastructure\Repository\DoctrineRefreshTokenRepository'
+    App\Account\Domain\LoginFailureRepository: '@App\Account\Infrastructure\Repository\DoctrineLoginFailureRepository'
     App\Account\Domain\MfaRecoveryCodeRepository: '@App\Account\Infrastructure\Repository\DoctrineMfaRecoveryCodeRepository'
     App\Account\Application\PasswordHasher: '@App\Account\Infrastructure\Security\SymfonyPasswordHasher'
     App\Account\Application\AccessTokenIssuer: '@App\Account\Infrastructure\Security\JwtAccessTokenIssuer'
@@ -137,9 +138,19 @@ services:
         arguments:
             $keyBase64: '%env(TOTP_SECRET_KEY)%'
 
+    # The recovery-code HMAC key is derived from the same secret (ADR-0052), so there is nothing
+    # more to provision. The prod override below reads it from the mounted file, like the box.
+    App\Account\Application\RecoveryCodeHasher:
+        arguments:
+            $keyBase64: '%env(TOTP_SECRET_KEY)%'
+
     App\Account\Infrastructure\Security\OtpTotp:
         arguments:
             $issuer: '%app.name%'
+            # The framework clock rather than the application's Clock port: the application clock
+            # also stamps JWT `iat` claims, which the JWT library checks against the real time, so
+            # it cannot be moved in a test. This one can, and moves nothing else.
+            $clock: '@clock'
 
     App\Api\Listener\SecurityHeadersSubscriber:
         arguments:
@@ -207,6 +218,8 @@ services:
         arguments:
             $factories:
                 login: '@limiter.login'
+                login_ip: '@limiter.login_ip'
+                login_account: '@limiter.login_account'
                 change_password: '@limiter.change_password'
                 refresh: '@limiter.refresh'
                 api_user: '@limiter.api_user'
@@ -214,6 +227,9 @@ services:
                 admin_write: '@limiter.admin_write'
                 totp_verify: '@limiter.totp_verify'
                 recovery_verify: '@limiter.recovery_verify'
+                mfa_verify_account: '@limiter.mfa_verify_account'
+                gdpr_export: '@limiter.gdpr_export'
+                account_erase: '@limiter.account_erase'
                 mfa_enrol: '@limiter.mfa_enrol'
                 mfa_confirm: '@limiter.mfa_confirm'
                 mfa_disable: '@limiter.mfa_disable'
@@ -235,6 +251,10 @@ services:
 when@prod:
     services:
         App\Shared\Infrastructure\Security\SodiumSecretBox:
+            arguments:
+                $keyBase64: '%env(trim:file:TOTP_SECRET_KEY_FILE)%'
+
+        App\Account\Application\RecoveryCodeHasher:
             arguments:
                 $keyBase64: '%env(trim:file:TOTP_SECRET_KEY_FILE)%'
 
@@ -290,6 +310,17 @@ when@test:
         App\Shared\Domain\Clock: '@App\Shared\Infrastructure\SystemClock'
         App\Shared\Infrastructure\SystemClock: { public: true }
         App\Acl\Application\Service\EnsureBaselineRolesService: { public: true }
+        App\Account\Application\Service\CompleteSessionService: { public: true }
+        App\Account\Application\Service\RotateRefreshTokenService: { public: true }
+        App\Account\Application\Service\UseTwoFactorRecoveryService: { public: true }
+        App\Account\Application\Service\AuthenticateUserService: { public: true }
+        App\Account\Application\Service\SignInService: { public: true }
+        App\Account\Application\Service\VerifyTwoFactorService: { public: true }
+        App\Acl\Application\Service\DeleteGroupService: { public: true }
+        App\Acl\Application\Service\DeleteRoleService: { public: true }
+        App\Acl\Application\Service\RevokeRoleService: { public: true }
+        App\Account\Application\Service\ChangeUserStatusService: { public: true }
+        App\Acl\Application\AclCache: { public: true }
         App\Acl\Application\Service\SyncPermissionsService: { public: true }
         # Reached from a console command only, so nothing injects it and Symfony would
         # otherwise remove it from the test container before the test can fetch it.
@@ -297,6 +328,12 @@ when@test:
         App\Shared\Application\AclVersionProvider: '@App\Account\Infrastructure\UserAclVersionProvider'
         App\Account\Infrastructure\UserAclVersionProvider: { public: true }
         Symfony\Component\PasswordHasher\Hasher\PasswordHasherFactoryInterface: '@security.password_hasher_factory'
+
+        # Lets a test hold one request in the gap between another's read and write, deterministically
+        # (tests/Support/RaceWindow.php). It only observes statements; it changes none.
+        App\Tests\Support\RaceWindowMiddleware:
+            autowire: false
+            tags: ['doctrine.middleware']
 
         # The same tagged iterator app:docs:generate receives. Fetching the generators
         # individually would test four classes; fetching the collection also tests that each

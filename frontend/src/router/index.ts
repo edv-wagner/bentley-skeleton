@@ -37,6 +37,15 @@ declare module 'vue-router' {
   }
 }
 
+/**
+ * What an id in an address may look like: a UUID, and only a UUID.
+ *
+ * The id is read from the address bar and goes into API paths. Anything else, such as `<uuid>?`
+ * or `x/../y`, is not an id that exists, so the route does not match and the address falls
+ * through to the not-found screen instead of reaching a view that would send it to the server.
+ */
+const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+
 const routes: RouteRecordRaw[] = [
   {
     path: '/',
@@ -97,7 +106,7 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'admin/users/:id',
+        path: `admin/users/:id(${UUID})`,
         name: 'admin-user',
         component: () => import('@/views/admin/UserDetailView.vue'),
         meta: {

@@ -14,12 +14,33 @@ framework:
         # when only the number was wrong. The cost of fixed window is a boundary burst (up to
         # ~2x limit in the second a window flips), acceptable because this limiter is the first
         # line, not the only one: account lockout, MFA and audit events defend the same path.
-        # Keyed on IP *and* username by the subscriber: IP alone lets an attacker rotate
-        # addresses, username alone lets them spray many accounts from one host.
+        # Keyed on IP *and* username by the subscriber: one address trying one account. That is the
+        # tightest bucket, and the only one a guesser can fill without affecting anyone else.
         login:
             policy: 'fixed_window'
             limit: 5
             interval: '15 minutes'
+
+        # Login again, counted per address only (ADR-0050): the bound on spraying a few passwords
+        # over many usernames from one host, which no per-username bucket sees. It counts FAILED
+        # sign-ins only (ADR-0051): a shift of people signing in correctly behind one NAT address
+        # must not use it up, and a correct sign-in is not a guess. 30 failures is still a spray of
+        # the whole user list measured in hours.
+        login_ip:
+            policy: 'fixed_window'
+            limit: 30
+            interval: '15 minutes'
+
+        # Login again, counted per username only (ADR-0050): the bound on one account being tried
+        # from many addresses. Loose on purpose. This bucket is shared by everyone who names the
+        # account, so it must be larger than anything one address can send (login_ip lets 30 an
+        # interval: 120 an hour, 150 at worst across window edges): a single source cannot exhaust
+        # it and so cannot keep the owner out with it. Failed guesses are bounded far tighter by
+        # the account's own ceiling of fifty an hour; this one is what stops the request volume.
+        login_account:
+            policy: 'fixed_window'
+            limit: 200
+            interval: '1 hour'
 
         # Self-service password change. Sliding window keyed on the signed-in user: a caller
         # who just proved they know the current password can change it, but not hammer the
@@ -54,11 +75,11 @@ framework:
             limit: 60
             interval: '1 minute'
 
-        # TOTP second-factor verification (ADR-0026). Keyed on IP + payload, like login, so a
-        # brute force of one account's 6-digit space is bounded per address rather than per
-        # account; 5 attempts per 15 minutes gives a real user room to misread while keeping an
-        # online guess rate uneconomic. Fixed window for the same reason as login: the lockout
-        # countdown must be accurate (ADR-0030).
+        # TOTP second-factor verification (ADR-0026). Keyed on account + address (ADR-0050): a
+        # guesser uses up the budget of their own address and not the owner's, who holds the same
+        # challenge from another one. 5 attempts per 15 minutes gives a real user room to misread
+        # while keeping an online guess rate uneconomic. Fixed window for the same reason as login:
+        # the lockout countdown must be accurate (ADR-0030).
         totp_verify:
             policy: 'fixed_window'
             limit: 5
@@ -68,6 +89,28 @@ framework:
             policy: 'fixed_window'
             limit: 5
             interval: '15 minutes'
+
+        # Second-factor codes of one account from ALL addresses together, TOTP and recovery codes
+        # sharing it (ADR-0050). The bound on guessing spread over many addresses, which the
+        # per-address limits above cannot see. A single address cannot fill it (its own limits
+        # stop it at 20 an hour), so it cannot be used to keep the owner out.
+        mfa_verify_account:
+            policy: 'fixed_window'
+            limit: 50
+            interval: '1 hour'
+
+        # Self-service personal data (ADR-0050). Each export writes an audit row and reads up to a
+        # thousand more, and an erasure is irreversible; a person needs either a handful of times
+        # in a lifetime, so a few an hour is generous.
+        gdpr_export:
+            policy: 'fixed_window'
+            limit: 5
+            interval: '1 hour'
+
+        account_erase:
+            policy: 'fixed_window'
+            limit: 5
+            interval: '1 hour'
 
         # MFA enrollment is an authenticated self-service action; keyed on IP to keep a
         # compromised session from grinding the confirm path.

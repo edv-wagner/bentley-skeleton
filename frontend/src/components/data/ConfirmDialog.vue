@@ -19,6 +19,9 @@ import { Label } from '@/components/ui/label'
  * `confirmPhrase` makes the user type something exact. That is not friction for its own sake:
  * a modal with a single red button is dismissed by reflex, and the actions using this one
  * (erasing a person's data, deleting a role every holder depends on) have no undo.
+ *
+ * The default slot holds extra fields, such as the password a re-authentication asks for. The
+ * view owns their state, and says through `confirmDisabled` when they are not yet complete.
  */
 const props = defineProps<{
   title: string
@@ -26,6 +29,8 @@ const props = defineProps<{
   confirmLabel: string
   /** When set, the confirm button stays disabled until this is typed exactly. */
   confirmPhrase?: string
+  /** Keeps the confirm button disabled while the fields in the default slot are not filled in. */
+  confirmDisabled?: boolean
   busy?: boolean
 }>()
 
@@ -56,11 +61,13 @@ watch(open, (isOpen) => {
         <Input id="confirm-phrase" v-model="typed" autocomplete="off" />
       </div>
 
+      <slot />
+
       <DialogFooter>
         <Button variant="outline" :disabled="props.busy" @click="open = false">Abbrechen</Button>
         <Button
           variant="destructive"
-          :disabled="props.busy || (!!props.confirmPhrase && typed !== props.confirmPhrase)"
+          :disabled="props.busy || props.confirmDisabled || (!!props.confirmPhrase && typed !== props.confirmPhrase)"
           @click="emit('confirm')"
         >
           {{ props.busy ? 'Bitte warten…' : props.confirmLabel }}

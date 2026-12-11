@@ -10,6 +10,9 @@ use App\Shared\Infrastructure\Security\SodiumSecretBox;
 use App\Tests\Functional\ApiTestCase;
 use OTPHP\TOTP;
 use ReflectionProperty;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 
 /**
  * The TOTP second-factor flow, through the real kernel (ADR-0026).
@@ -21,6 +24,8 @@ use ReflectionProperty;
  */
 final class TwoFactorFlowTest extends ApiTestCase
 {
+    use ClockSensitiveTrait;
+
     private const string ADMIN_ROLE = 'ROLE_TEST_MFA_ADMIN';
 
     public function testEnrolProvisionalSecretThenConfirmWithAValidCode(): void
@@ -76,7 +81,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $setCookies = $this->setCookieList();
         self::assertNotNull($this->setCookieFor($setCookies, $this->authCookies->accessName()), 'The challenge rides in the access-cookie slot.');
         self::assertNull($this->setCookieFor($setCookies, $this->authCookies->refreshName()), 'No refresh cookie is issued before the second factor verifies.');
-        self::assertNull($this->setCookieFor($setCookies, $this->authCookies->csrfName()), 'No CSRF cookie is issued before the second factor verifies.');
+        self::assertNotNull($this->setCookieFor($setCookies, $this->authCookies->csrfName()), 'The pending login carries a CSRF cookie so its verify requests are protected (ADR-0053).');
 
         $access = (string) $this->setCookieFor($setCookies, $this->authCookies->accessName());
         self::assertStringContainsString('httponly', strtolower($access));
@@ -95,7 +100,9 @@ final class TwoFactorFlowTest extends ApiTestCase
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
-        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)]);
+        // Enrolment spent this step's code; the verification is a step later.
+        $this->nextTimeStep();
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)], $this->csrfHeader());
         self::assertResponseIsSuccessful();
 
         $body = $this->responseJson();
@@ -112,6 +119,51 @@ final class TwoFactorFlowTest extends ApiTestCase
         self::assertResponseIsSuccessful();
     }
 
+    /**
+     * RFC 6238 section 5.2: a code that was accepted must not be accepted again. Anyone who saw it
+     * (a shoulder, a proxy log, a phishing page that relays it) otherwise has the rest of its
+     * validity window to complete the second factor themselves.
+     */
+    public function testACodeThatCompletedALoginCannotCompleteAnother(): void
+    {
+        $user = $this->createUser('replayed');
+        ['secret' => $secret] = $this->enrolAndConfirm($user);
+        $this->logOut();
+        $this->nextTimeStep();
+        $code = $this->totpCode($secret);
+
+        $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $code], $this->csrfHeader());
+        self::assertResponseIsSuccessful('Precondition: the code is valid the first time.');
+
+        $this->logOut();
+        $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
+        self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
+
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $code], $this->csrfHeader());
+        self::assertResponseStatusCodeSame(401, 'an accepted TOTP code was accepted a second time');
+        self::assertSame('The authentication code is incorrect or has expired.', $this->responseJson()['detail'] ?? null);
+    }
+
+    /**
+     * Confirming enrolment spends the code like any other check. The recovery codes it hands
+     * back are not the only thing the confirmation request carries.
+     */
+    public function testTheCodeThatConfirmedEnrolmentCannotCompleteALogin(): void
+    {
+        $user = $this->createUser('confirmed');
+        ['secret' => $secret] = $this->enrolAndConfirm($user);
+        $this->logOut();
+
+        $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
+        self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
+
+        // The same instant, so the same code that enrolment has just consumed.
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $this->totpCode($secret)], $this->csrfHeader());
+
+        self::assertResponseStatusCodeSame(401, 'the code that confirmed enrolment completed a login');
+    }
+
     public function testVerifyWithAWrongCodeIsRefusedWithAProblemDetail(): void
     {
         $user = $this->createUser('wrong');
@@ -124,7 +176,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $good = $this->totpCode($secret);
         $wrong = '000000' === $good ? '111111' : '000000';
 
-        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $wrong]);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => $wrong], $this->csrfHeader());
         self::assertResponseStatusCodeSame(401);
         self::assertResponseHeaderSame('Content-Type', 'application/problem+json');
         self::assertSame(
@@ -156,7 +208,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
-        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => '000000']);
+        $this->json('POST', '/api/v1/auth/mfa/verify', ['code' => '000000'], $this->csrfHeader());
         self::assertResponseStatusCodeSame(401, 'An undecryptable secret must look like a wrong code, not a server error.');
         self::assertResponseHeaderSame('Content-Type', 'application/problem+json');
         self::assertSame(
@@ -198,7 +250,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
-        $this->json('POST', '/api/v1/auth/mfa/recovery/verify', ['code' => $codes[0]]);
+        $this->json('POST', '/api/v1/auth/mfa/recovery/verify', ['code' => $codes[0]], $this->csrfHeader());
         self::assertResponseIsSuccessful('A valid recovery code completes the session.');
         self::assertSame('verified', $this->responseJson()['mfaRequired'] ?? null);
 
@@ -207,7 +259,7 @@ final class TwoFactorFlowTest extends ApiTestCase
         $this->json('POST', '/api/v1/auth/login', ['username' => $user->username(), 'password' => self::PASSWORD]);
         self::assertSame('pending', $this->responseJson()['mfaRequired'] ?? null);
 
-        $this->json('POST', '/api/v1/auth/mfa/recovery/verify', ['code' => $codes[0]]);
+        $this->json('POST', '/api/v1/auth/mfa/recovery/verify', ['code' => $codes[0]], $this->csrfHeader());
         self::assertResponseStatusCodeSame(401, 'A burned recovery code must be refused on its second use.');
     }
 
@@ -237,11 +289,13 @@ final class TwoFactorFlowTest extends ApiTestCase
     public function testSelfDisableRemovesTheFactorAndRestoresPasswordOnlyLogin(): void
     {
         $user = $this->createUser('disable');
-        $this->enrolAndConfirm($user);
+        ['secret' => $secret] = $this->enrolAndConfirm($user);
 
         // The access token from the pre-MFA login is still valid for its short life, so the
-        // caller can disable the factor in the same session that enrolled it.
-        $this->json('DELETE', '/api/v1/account/mfa', [], $this->csrfHeader());
+        // caller can disable the factor in the same session that enrolled it. Disabling asks for
+        // the password and a code from the factor (ADR-0052), a step after the enrolment's.
+        $this->nextTimeStep();
+        $this->json('DELETE', '/api/v1/account/mfa', ['password' => self::PASSWORD, 'code' => $this->totpCode($secret)], $this->csrfHeader());
         self::assertResponseStatusCodeSame(204);
 
         $reloaded = $this->reload($user);
@@ -301,11 +355,39 @@ final class TwoFactorFlowTest extends ApiTestCase
         return ['secret' => $secret, 'recoveryCodes' => (array) ($this->responseJson()['recoveryCodes'] ?? [])];
     }
 
+    /**
+     * The authenticator app's code for the current instant of the TOTP clock.
+     *
+     * That clock is the framework clock, which a test can freeze and move without touching the
+     * application's own clock (which stamps the JWT `iat` the JWT library checks against real
+     * time). Frozen, the code cannot roll over to the next step in the middle of a test.
+     */
     private function totpCode(string $secret): string
     {
         \assert('' !== $secret);
 
-        return TOTP::createFromSecret($secret)->now();
+        return TOTP::createFromSecret($secret, $this->totpClock())->now();
+    }
+
+    /**
+     * Move to the next 30-second step. A code that was accepted is never accepted again (RFC 6238
+     * section 5.2), so a test that performs a second successful check must be a step later.
+     */
+    private function nextTimeStep(): void
+    {
+        $this->totpClock()->sleep(30);
+    }
+
+    private function totpClock(): MockClock
+    {
+        if (!Clock::get() instanceof MockClock) {
+            self::mockTime();
+        }
+
+        $clock = Clock::get();
+        \assert($clock instanceof MockClock);
+
+        return $clock;
     }
 
     private function admin(): User

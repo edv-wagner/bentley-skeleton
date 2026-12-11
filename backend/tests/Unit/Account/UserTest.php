@@ -33,30 +33,6 @@ final class UserTest extends TestCase
         self::assertTrue($user->status()->canAuthenticate());
     }
 
-    public function testLockoutIsTimeBoundedNotPermanent(): void
-    {
-        $user = $this->user();
-        $until = $this->now()->modify('+5 minutes');
-        $user->recordFailedLogin($until);
-
-        self::assertTrue($user->isLockedAt($this->now()));
-        self::assertFalse($user->isLockedAt($until->modify('+1 second')));
-    }
-
-    public function testASuccessfulLoginClearsTheLockout(): void
-    {
-        $user = $this->user();
-        $user->recordFailedLogin($this->now()->modify('+1 hour'));
-        $user->recordFailedLogin($this->now()->modify('+2 hours'));
-
-        self::assertSame(2, $user->failedLoginCount());
-
-        $user->recordSuccessfulLogin();
-
-        self::assertSame(0, $user->failedLoginCount());
-        self::assertFalse($user->isLockedAt($this->now()));
-    }
-
     public function testChangingThePasswordRecordsWhen(): void
     {
         $user = $this->user();
@@ -126,6 +102,81 @@ final class UserTest extends TestCase
             $user->status()->canAuthenticate(),
             'An erased account must never authenticate again.',
         );
+    }
+
+    public function testATokenIsAcceptedUntilARevocationMarkerExists(): void
+    {
+        $user = $this->user();
+
+        self::assertTrue($user->acceptsTokenIssuedAt($this->now()->getTimestamp()));
+        self::assertTrue($user->acceptsTokenIssuedAt(0), 'with nothing revoked, even a very old token is not refused by the marker');
+    }
+
+    /**
+     * The boundary ADR-0048 chose: the marker is the first second a token may carry. A token
+     * from the second before it is refused, one from the marker's own second is not.
+     */
+    public function testATokenIsRefusedOnlyWhenIssuedInAnEarlierSecondThanTheMarker(): void
+    {
+        $user = $this->user();
+        $marker = $this->now()->modify('+10 seconds');
+        $user->refuseTokensIssuedBefore($marker);
+
+        self::assertFalse($user->acceptsTokenIssuedAt($marker->getTimestamp() - 1));
+        self::assertTrue($user->acceptsTokenIssuedAt($marker->getTimestamp()));
+        self::assertTrue($user->acceptsTokenIssuedAt($marker->getTimestamp() + 1));
+    }
+
+    public function testTheMarkerIgnoresTheFractionOfASecond(): void
+    {
+        $user = $this->user();
+        $user->refuseTokensIssuedBefore(new DateTimeImmutable('2026-01-01T12:00:10.900000+00:00'));
+
+        $marker = $user->tokensValidAfter();
+
+        self::assertNotNull($marker);
+        self::assertSame('2026-01-01T12:00:10.000000', $marker->format('Y-m-d\TH:i:s.u'));
+    }
+
+    public function testTheMarkerOnlyMovesForward(): void
+    {
+        $user = $this->user();
+        $later = $this->now()->modify('+30 seconds');
+
+        $user->refuseTokensIssuedBefore($later);
+        $user->refuseTokensIssuedBefore($this->now()->modify('+5 seconds'));
+
+        self::assertSame(
+            $later->getTimestamp(),
+            $user->tokensValidAfter()?->getTimestamp(),
+            'a smaller cutoff must not resurrect a token an earlier revocation killed',
+        );
+    }
+
+    public function testAnAccountThatCannotSignInAcceptsNoToken(): void
+    {
+        $user = $this->user();
+        $user->suspend();
+
+        self::assertFalse($user->acceptsTokenIssuedAt($this->now()->getTimestamp() + 3600));
+    }
+
+    public function testASessionThatBeganBeforeThePasswordChangedIsRefused(): void
+    {
+        $user = $this->user();
+        $user->changePassword('$argon2id$other', $this->now()->modify('+60 seconds'));
+
+        self::assertFalse($user->acceptsSessionStartedAt($this->now()->modify('+59 seconds')));
+        self::assertTrue($user->acceptsSessionStartedAt($this->now()->modify('+60 seconds')));
+    }
+
+    public function testASessionThatBeganBeforeTheRevocationMarkerIsRefused(): void
+    {
+        $user = $this->user();
+        $user->refuseTokensIssuedBefore($this->now()->modify('+60 seconds'));
+
+        self::assertFalse($user->acceptsSessionStartedAt($this->now()->modify('+59 seconds')));
+        self::assertTrue($user->acceptsSessionStartedAt($this->now()->modify('+60 seconds')));
     }
 
     private function user(): User

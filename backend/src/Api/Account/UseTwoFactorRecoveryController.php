@@ -26,7 +26,8 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  */
 #[Route('/api/v1/auth/mfa/recovery/verify', name: 'post_use_two_factor_recovery', methods: ['POST'])]
 #[IsGranted('MFA_PENDING')]
-#[RateLimit('recovery_verify', keyedBy: 'user')]
+#[RateLimit('recovery_verify', keyedBy: 'user+ip')]
+#[RateLimit('mfa_verify_account', keyedBy: 'user')]
 final readonly class UseTwoFactorRecoveryController
 {
     public function __construct(

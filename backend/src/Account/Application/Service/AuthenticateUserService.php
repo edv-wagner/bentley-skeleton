@@ -6,9 +6,12 @@ namespace App\Account\Application\Service;
 
 use App\Account\Application\PasswordHasher;
 use App\Account\Domain\AccountException;
+use App\Account\Domain\LoginFailureRepository;
+use App\Account\Domain\SignInSource;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\Clock;
 use App\Shared\Domain\SecurityEventType;
 use DateTimeImmutable;
@@ -19,14 +22,6 @@ use Doctrine\ORM\EntityManagerInterface;
  */
 final readonly class AuthenticateUserService
 {
-    /** Attempts allowed before the account starts locking. */
-    private const int LOCK_THRESHOLD = 5;
-
-    /** Doubling from 1 minute: 1, 2, 4, 8… capped below. */
-    private const int BASE_LOCK_SECONDS = 60;
-
-    private const int MAX_LOCK_SECONDS = 3600;
-
     /**
      * A real argon2id hash of a value nobody knows.
      *
@@ -40,6 +35,8 @@ final readonly class AuthenticateUserService
 
     public function __construct(
         private UserRepository $users,
+        private LoginFailureRepository $failures,
+        private RecordFailedSignInService $recordFailure,
         private PasswordHasher $hasher,
         private AuditFacade $audit,
         private Clock $clock,
@@ -50,7 +47,7 @@ final readonly class AuthenticateUserService
     /**
      * @throws AccountException always with the same message, whatever actually went wrong
      */
-    public function __invoke(string $username, string $plainPassword): User
+    public function __invoke(string $username, string $plainPassword, SignInSource $source): User
     {
         $now = $this->clock->now();
         $user = $this->users->findByUsername($username);
@@ -75,8 +72,18 @@ final readonly class AuthenticateUserService
             throw AccountException::accountLocked($lockedUntil);
         }
 
+        // This source has failed too often for this account; others have not, and are not held
+        // to it (ADR-0050).
+        $sourceLockedUntil = $this->failures->lockedUntil($user->id(), $source, $now);
+
+        if ($sourceLockedUntil instanceof DateTimeImmutable) {
+            $this->audit->record(SecurityEventType::LoginFailed, $user->id(), ['reason' => 'locked', 'scope' => 'source']);
+
+            throw AccountException::accountLocked($sourceLockedUntil);
+        }
+
         if (!$this->hasher->verify($user->passwordHash(), $plainPassword)) {
-            $this->registerFailure($user, $now);
+            ($this->recordFailure)($user, $source, $now);
 
             throw AccountException::invalidCredentials();
         }
@@ -89,58 +96,36 @@ final readonly class AuthenticateUserService
             throw AccountException::accountNotActive();
         }
 
-        $this->onSuccess($user, $plainPassword);
+        $this->onSuccess($user, $plainPassword, $source);
 
         return $user;
     }
 
-    /**
-     * Exponential backoff, so guessing gets slower rather than merely bounded.
-     *
-     * A fixed lockout window lets an attacker sustain a steady guess rate indefinitely;
-     * doubling makes a sustained campaign impractical while a user who mistypes twice notices
-     * nothing. The cap stops a forgotten account being locked for weeks, which would turn the
-     * mechanism into a denial-of-service against its owner.
-     */
-    private function registerFailure(User $user, DateTimeImmutable $now): void
+    private function onSuccess(User $user, string $plainPassword, SignInSource $source): void
     {
-        $failures = $user->failedLoginCount() + 1;
-        $lockedUntil = null;
+        $verifiedHash = $user->passwordHash();
 
-        if ($failures >= self::LOCK_THRESHOLD) {
-            $seconds = min(
-                self::BASE_LOCK_SECONDS * (2 ** ($failures - self::LOCK_THRESHOLD)),
-                self::MAX_LOCK_SECONDS,
-            );
-            $lockedUntil = $now->modify(\sprintf('+%d seconds', $seconds));
-        }
+        Atomically::run($this->em, function () use ($user, $plainPassword, $verifiedHash, $source): void {
+            // Locked and re-read: this runs after the slow verification, and an administrator's
+            // reset may have replaced the hash since. The password that was verified is then no
+            // longer the account's, so the attempt fails, and the old password's upgraded hash is
+            // not written over the reset's.
+            $current = $this->users->lockById($user->id());
 
-        $user->recordFailedLogin($lockedUntil ?? $now->modify('-1 second'));
-        $this->em->flush();
+            if (!$current instanceof User || $current->passwordHash() !== $verifiedHash) {
+                throw AccountException::invalidCredentials();
+            }
 
-        $this->audit->record(SecurityEventType::LoginFailed, $user->id(), [
-            'reason' => 'bad_password',
-            'failedAttempts' => $failures,
-        ]);
+            $current->recordSuccessfulLogin();
+            $this->failures->clear($current->id(), $source);
 
-        if (null !== $lockedUntil) {
-            $this->audit->record(SecurityEventType::AccountLocked, $user->id(), [
-                'lockedUntil' => $lockedUntil->format(\DATE_ATOM),
-                'failedAttempts' => $failures,
-            ]);
-        }
-    }
+            // The only moment the plaintext is in memory, so the only chance to upgrade a hash
+            // written under weaker parameters without involving the user.
+            if ($this->hasher->needsRehash($current->passwordHash())) {
+                $current->changePassword($this->hasher->hash($plainPassword), $current->passwordChangedAt());
+            }
 
-    private function onSuccess(User $user, string $plainPassword): void
-    {
-        $user->recordSuccessfulLogin();
-
-        // The only moment the plaintext is in memory, so the only chance to upgrade a hash
-        // written under weaker parameters without involving the user.
-        if ($this->hasher->needsRehash($user->passwordHash())) {
-            $user->changePassword($this->hasher->hash($plainPassword), $user->passwordChangedAt());
-        }
-
-        $this->em->flush();
+            $this->em->flush();
+        });
     }
 }

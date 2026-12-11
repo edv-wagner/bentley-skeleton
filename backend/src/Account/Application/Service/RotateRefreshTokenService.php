@@ -7,20 +7,31 @@ namespace App\Account\Application\Service;
 use App\Account\Domain\AccountException;
 use App\Account\Domain\RefreshToken;
 use App\Account\Domain\RefreshTokenRepository;
+use App\Account\Domain\User;
+use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\Clock;
 use App\Shared\Domain\SecretGenerator;
 use App\Shared\Domain\SecurityEventType;
 use App\Shared\Domain\TokenHash;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * @responsibility Exchanges a refresh token for its successor, detecting reuse.
+ *
+ * The token is consumed with one conditional UPDATE, so of any number of requests presenting it
+ * at once exactly one gets a successor and the rest are reuse (ADR-0049). The account row is
+ * locked first, so a rotation and the "sign out everywhere" that races it happen one after the
+ * other: whichever is second sees what the first committed, and a successor cannot be inserted
+ * behind a revocation that has already swept the family.
  */
 final readonly class RotateRefreshTokenService
 {
     public function __construct(
         private RefreshTokenRepository $tokens,
+        private UserRepository $users,
         private SecretGenerator $secrets,
         private AuditFacade $audit,
         private Clock $clock,
@@ -32,50 +43,54 @@ final readonly class RotateRefreshTokenService
     /**
      * @return array{token: RefreshToken, plaintext: string} the successor, and its plaintext
      *
-     * @throws AccountException on an unknown, expired, revoked or already-used token
+     * @throws AccountException on an unknown, expired, revoked or already-used token, one from a
+     *                          session that began before the account's sessions were last ended, or
+     *                          one of an account that may not sign in
      */
     public function __invoke(string $presentedPlaintext, ?string $ipAddress, ?string $userAgent): array
     {
-        $now = $this->clock->now();
         $presented = $this->tokens->findByHash(TokenHash::of($presentedPlaintext)->value);
 
         if (null === $presented) {
             throw AccountException::invalidToken();
         }
 
-        // The security-critical branch. A token that has ALREADY been rotated is being
-        // presented a second time, which means one of:
-        //
-        //   - it was stolen, used by the attacker, and the legitimate client has just caught
-        //     up (or the reverse); or
-        //   - the client refreshed twice concurrently — which is why the SPA does
-        //     single-flight refresh.
-        //
-        // We cannot distinguish the two, so we assume the worse one and revoke the entire
-        // family. Both parties are logged out, which is recoverable; leaving a live stolen
-        // token in circulation is not.
-        if ($presented->isUsed()) {
-            $revoked = $this->tokens->revokeFamily($presented->familyId(), $now);
-            $this->em->flush();
+        // A refusal is returned out of the transaction and thrown here. Thrown inside, it would
+        // roll back what the refusal consists of: the revoked family and the reuse event.
+        $outcome = Atomically::run($this->em, fn (): array|AccountException => $this->rotate($presented, $ipAddress, $userAgent));
 
-            $this->audit->record(SecurityEventType::RefreshTokenReuse, $presented->user()->id(), [
-                'familyId' => $presented->familyId()->toRfc4122(),
-                'tokensRevoked' => $revoked,
-                'ipAddress' => $ipAddress,
-            ]);
-
-            throw AccountException::invalidToken();
+        if ($outcome instanceof AccountException) {
+            throw $outcome;
         }
 
-        if (!$presented->isUsableAt($now)) {
-            throw AccountException::invalidToken();
+        return $outcome;
+    }
+
+    /**
+     * @return array{token: RefreshToken, plaintext: string}|AccountException
+     */
+    private function rotate(RefreshToken $presented, ?string $ipAddress, ?string $userAgent): array|AccountException
+    {
+        $now = $this->clock->now();
+
+        // First, before anything is decided from state that another request may be changing.
+        $user = $this->users->lockById($presented->user()->id());
+
+        if (!$user instanceof User) {
+            return AccountException::invalidToken();
+        }
+
+        $refusal = $this->refusalFor($presented, $user, $now, $ipAddress);
+
+        if ($refusal instanceof AccountException) {
+            return $refusal;
         }
 
         $plaintext = $this->secrets->generate();
 
         $successor = new RefreshToken(
             tokenHash: TokenHash::of($plaintext)->value,
-            user: $presented->user(),
+            user: $user,
             createdAt: $now,
             expiresAt: $now->modify(\sprintf('+%d seconds', $this->ttlSeconds)),
             // Same family: rotation extends the chain rather than starting a new one, which
@@ -89,14 +104,90 @@ final readonly class RotateRefreshTokenService
             amr: $presented->amr(),
         );
 
-        $this->tokens->save($successor);
+        // The decision. Everything above was read; this is the one write that says who got the
+        // token. Zero rows means another request used or revoked it after it was read here.
+        if (!$this->tokens->consume($presented->id(), $successor->id(), $now)) {
+            $this->em->refresh($presented);
+
+            return $presented->isUsed()
+                ? $this->refuseReuse($presented, $now, $ipAddress)
+                : AccountException::invalidToken();
+        }
+
+        // The row is already written; this brings the copy in memory in line with it.
         $presented->markUsed($now, $successor->id());
+        $this->tokens->save($successor);
         $this->em->flush();
 
-        $this->audit->record(SecurityEventType::RefreshTokenRotated, $presented->user()->id(), [
+        $this->audit->record(SecurityEventType::RefreshTokenRotated, $user->id(), [
             'familyId' => $presented->familyId()->toRfc4122(),
         ]);
 
         return ['token' => $successor, 'plaintext' => $plaintext];
+    }
+
+    /**
+     * Why this token may not be rotated, or null when it may. The account is already locked.
+     */
+    private function refusalFor(RefreshToken $presented, User $user, DateTimeImmutable $now, ?string $ipAddress): ?AccountException
+    {
+        // The security-critical branch. A token that has ALREADY been rotated is being
+        // presented a second time, which means one of:
+        //
+        //   - it was stolen, used by the attacker, and the legitimate client has just caught
+        //     up (or the reverse); or
+        //   - the client refreshed twice concurrently — which is why the SPA does
+        //     single-flight refresh.
+        //
+        // We cannot distinguish the two, so we assume the worse one and revoke the entire
+        // family. Both parties are logged out, which is recoverable; leaving a live stolen
+        // token in circulation is not. "Used" only ever turns true, so a copy read before the
+        // lock that says so is as good as a fresh one.
+        if ($presented->isUsed()) {
+            return $this->refuseReuse($presented, $now, $ipAddress);
+        }
+
+        if (!$presented->isUsableAt($now)) {
+            return AccountException::invalidToken();
+        }
+
+        // A family that began before the owner ended their sessions is one they ended, however
+        // the token came to outlive the bulk revocation: a rotation or a login that was already
+        // in flight inserts its row after the UPDATE has run. Refuse it, and take the rest of
+        // the family with it (ADR-0048). The account was re-read under the lock, so the marker
+        // is the committed one.
+        $startedAt = $this->tokens->startedAtOfFamily($presented->familyId()) ?? $presented->createdAt();
+
+        if (!$user->acceptsSessionStartedAt($startedAt)) {
+            $this->tokens->revokeFamily($presented->familyId(), $now);
+            $this->em->flush();
+
+            return AccountException::invalidToken();
+        }
+
+        // Before the token is consumed, not after: a suspended account must not be able to refresh
+        // its way to a fresh access token (the check on login would otherwise be bypassable for
+        // 30 days), and a refusal that has already minted a successor has left a credential
+        // behind that reinstating the account would wake up. The account was re-read under the
+        // lock, so the status is the committed one (ADR-0050).
+        if (!$user->status()->canAuthenticate()) {
+            return AccountException::accountNotActive();
+        }
+
+        return null;
+    }
+
+    private function refuseReuse(RefreshToken $presented, DateTimeImmutable $now, ?string $ipAddress): AccountException
+    {
+        $revoked = $this->tokens->revokeFamily($presented->familyId(), $now);
+        $this->em->flush();
+
+        $this->audit->record(SecurityEventType::RefreshTokenReuse, $presented->user()->id(), [
+            'familyId' => $presented->familyId()->toRfc4122(),
+            'tokensRevoked' => $revoked,
+            'ipAddress' => $ipAddress,
+        ]);
+
+        return AccountException::invalidToken();
     }
 }

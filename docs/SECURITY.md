@@ -74,8 +74,9 @@ fetch, which is the failure this whole design exists to prevent.
 | Control | Test |
 |---|---|
 | Rate limits on every credential-touching endpoint | Six rapid bad logins → 429 + `Retry-After` (verified) |
-| `login` keyed on IP **and** username | Verified: a different username from the same IP is not blocked; a case variant of the same username is |
-| Lockout with exponential backoff, capped | `AuthenticateUserService`; the cap stops it becoming a denial of service against the account's owner |
+| Three limits on a login (ADR-0050): address + username (5 / 15 min), address alone (30 / 15 min, against spraying), username alone (200 / hour, too large for one address to fill) | `CredentialGuessingLimitsTest` |
+| Lockout per account **and** source address, with exponential backoff, capped; a ceiling of 50 failures an hour per account bounds guessing from many addresses (ADR-0050) | `LockoutIsPerSourceTest`; knowing a username no longer keeps its owner out, and one address cannot reach the ceiling |
+| Second-factor codes limited per account and address, and per account across addresses | `CredentialGuessingLimitsTest` |
 | Anti-enumeration on login | Identical response whether or not the account exists; login verifies against a dummy argon2id hash when the account does not, so timing matches |
 | Refresh-token reuse detection | Verified: replaying a rotated token revokes the family, and the successor dies too |
 
@@ -110,7 +111,9 @@ fetch, which is the failure this whole design exists to prevent.
 | Password policy: length and breach checks, no composition rules | `PasswordPolicy` unit tests |
 | HIBP via k-anonymity — the password never leaves the process | `HibpBreachedPasswordChecker`; only a 5-character SHA-1 prefix is sent |
 | Breach check fails **open** | Deliberate: a third party's outage must not become an outage of account creation or password changes |
-| Admin password reset ends every session | `ResetUserPasswordService` revokes all refresh tokens; self-service change-password leaves the *current* session intact (ADR-0024) |
+| Admin password reset ends every session | `ResetUserPasswordService` revokes all refresh tokens and moves the account's `tokens_valid_after` marker, so access tokens already issued stop working on the next request (ADR-0048) |
+| Suspension, sign-out-everywhere and admin MFA reset end access tokens at once | Same marker; `CookieTokenAuthenticator` refuses a token issued before it, or for an account that cannot sign in (ADR-0048) |
+| Self-service password change ends every other session | The caller's own session is re-issued in the response cookies; every other refresh family is revoked and other access tokens are refused (ADR-0048) |
 
 ### A08 Software and Data Integrity Failures
 

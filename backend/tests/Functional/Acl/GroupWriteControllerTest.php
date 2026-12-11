@@ -51,6 +51,40 @@ final class GroupWriteControllerTest extends ApiTestCase
         self::assertNull($this->em->getRepository(UserGroup::class)->findOneBy(['name' => 'second-name']));
     }
 
+    /**
+     * Creating and editing a group are changes to who can become what, and they were the only
+     * group writes that left no record: the actor was received by the controller and dropped.
+     */
+    public function testCreatingAGroupIsAuditedWithItsActor(): void
+    {
+        $admin = $this->groupAdmin();
+        $this->logIn($admin);
+
+        $id = $this->createGroup('audited-creation');
+
+        $event = $this->lastGroupEvent($admin, 'create_group');
+        self::assertSame('audited-creation', $event['group'] ?? null);
+        self::assertSame($id, $event['groupId'] ?? null);
+    }
+
+    public function testEditingAGroupIsAuditedWithItsActorAndWhatChanged(): void
+    {
+        $admin = $this->groupAdmin();
+        $this->logIn($admin);
+        $id = $this->createGroup('before-name');
+
+        $this->json('PATCH', "/api/v1/admin/groups/{$id}", [
+            'name' => 'after-name',
+            'description' => 'Now described',
+        ], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $event = $this->lastGroupEvent($admin, 'update_group');
+        self::assertSame($id, $event['groupId'] ?? null);
+        self::assertSame(['name' => 'before-name', 'description' => null], $event['before'] ?? null);
+        self::assertSame(['name' => 'after-name', 'description' => 'Now described'], $event['after'] ?? null);
+    }
+
     public function testItRefusesADuplicateName(): void
     {
         $this->logIn($this->groupAdmin());
@@ -133,6 +167,44 @@ final class GroupWriteControllerTest extends ApiTestCase
         );
     }
 
+    /**
+     * The audit event of a membership change names who joined and who left, not only how many
+     * members there are afterwards: "memberCount: 3" cannot answer "who was added to the
+     * administrators group at 03:12?".
+     */
+    public function testItRecordsWhoJoinedAndWhoLeftInTheAuditEvent(): void
+    {
+        $admin = $this->groupAdmin();
+        $stays = $this->createUser('stays');
+        $leaves = $this->createUser('leaves');
+        $joins = $this->createUser('joins');
+
+        $this->logIn($admin);
+        $id = $this->createGroup('audited-membership');
+
+        $this->json('PUT', "/api/v1/admin/groups/{$id}/members", [
+            'members' => [$stays->id()->toRfc4122(), $leaves->id()->toRfc4122()],
+        ], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $this->json('PUT', "/api/v1/admin/groups/{$id}/members", [
+            'members' => [$stays->id()->toRfc4122(), $joins->id()->toRfc4122()],
+        ], $this->csrfHeader());
+        self::assertResponseIsSuccessful();
+
+        $payload = $this->em->getConnection()->fetchOne(
+            "SELECT payload FROM security_event WHERE type = 'role_assigned' AND actor_id = :actor AND payload->>'group' = :group ORDER BY id DESC LIMIT 1",
+            ['actor' => $admin->id()->toRfc4122(), 'group' => 'audited-membership'],
+        );
+        self::assertIsString($payload);
+
+        /** @var array<string, mixed> $event */
+        $event = json_decode($payload, true, flags: \JSON_THROW_ON_ERROR);
+
+        self::assertSame([$joins->id()->toRfc4122()], $event['added'] ?? null);
+        self::assertSame([$leaves->id()->toRfc4122()], $event['removed'] ?? null);
+    }
+
     public function testItListsTheCurrentMembers(): void
     {
         $admin = $this->groupAdmin();
@@ -162,6 +234,23 @@ final class GroupWriteControllerTest extends ApiTestCase
         ], $this->csrfHeader());
 
         self::assertResponseStatusCodeSame(422);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function lastGroupEvent(User $actor, string $action): array
+    {
+        $payload = $this->em->getConnection()->fetchOne(
+            "SELECT payload FROM security_event WHERE actor_id = :actor AND payload->>'action' = :action ORDER BY id DESC LIMIT 1",
+            ['actor' => $actor->id()->toRfc4122(), 'action' => $action],
+        );
+        self::assertIsString($payload, \sprintf('no "%s" event was recorded for the actor', $action));
+
+        /** @var array<string, mixed> $event */
+        $event = json_decode($payload, true, flags: \JSON_THROW_ON_ERROR);
+
+        return $event;
     }
 
     private function createGroup(string $name): string

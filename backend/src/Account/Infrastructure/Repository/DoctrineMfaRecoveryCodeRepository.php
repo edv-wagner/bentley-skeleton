@@ -6,6 +6,8 @@ namespace App\Account\Infrastructure\Repository;
 
 use App\Account\Domain\MfaRecoveryCode;
 use App\Account\Domain\MfaRecoveryCodeRepository;
+use App\Account\Domain\RecoveryCodeHashScheme;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -30,18 +32,23 @@ final readonly class DoctrineMfaRecoveryCodeRepository implements MfaRecoveryCod
             ->execute();
     }
 
-    public function findForUser(Uuid $userId, string $codeHash): ?MfaRecoveryCode
+    public function spend(Uuid $userId, string $keyedHash, string $legacyHash, DateTimeImmutable $now): bool
     {
-        $result = $this->em->createQueryBuilder()
-            ->select('c')
-            ->from(MfaRecoveryCode::class, 'c')
+        $affected = $this->em->createQueryBuilder()
+            ->update(MfaRecoveryCode::class, 'c')
+            ->set('c.usedAt', ':now')
             ->where('IDENTITY(c.user) = :userId')
-            ->andWhere('c.codeHash = :codeHash')
+            ->andWhere('(c.hashScheme = :keyedScheme AND c.codeHash = :keyedHash) OR (c.hashScheme = :legacyScheme AND c.codeHash = :legacyHash)')
+            ->andWhere('c.usedAt IS NULL')
+            ->setParameter('now', $now)
             ->setParameter('userId', $userId->toRfc4122())
-            ->setParameter('codeHash', $codeHash)
+            ->setParameter('keyedScheme', RecoveryCodeHashScheme::HmacSha256)
+            ->setParameter('keyedHash', $keyedHash)
+            ->setParameter('legacyScheme', RecoveryCodeHashScheme::Sha256)
+            ->setParameter('legacyHash', $legacyHash)
             ->getQuery()
-            ->getOneOrNullResult();
+            ->execute();
 
-        return $result instanceof MfaRecoveryCode ? $result : null;
+        return 1 === (int) $affected;
     }
 }

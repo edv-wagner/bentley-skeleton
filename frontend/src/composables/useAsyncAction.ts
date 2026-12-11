@@ -18,7 +18,7 @@ import { useToast } from '@/composables/useToast'
  * follow-up whenever the action is void — which is exactly how a role toggle ended up never
  * reloading, leaving the screen showing stale state and turning every click into an assign.
  */
-export type ActionResult<T> = { ok: true; value: T } | { ok: false }
+export type ActionResult<T> = { ok: true; value: T } | { ok: false; error: unknown }
 
 export function useAsyncAction() {
   const busy = ref(false)
@@ -40,7 +40,9 @@ export function useAsyncAction() {
       // endpoints is usually a deliberate guardrail rather than a bug.
       toast.fromError(error)
 
-      return { ok: false }
+      // The error travels with the failure so a screen can react to what the server decided
+      // (a 404 means the thing is gone, a 409 that the change was refused), not only report it.
+      return { ok: false, error }
     } finally {
       busy.value = false
     }

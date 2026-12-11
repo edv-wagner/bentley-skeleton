@@ -41,7 +41,7 @@ New decision? `make adr TITLE="..."`. See [../cookbook/add-adr.md](../cookbook/a
 | 0023 | [Collection ACL filtering through an Application port exposed on `AclFacade`](0023-collection-acl-filtering-through-an-application-port-on-aclfacade.md) | accepted |
 | 0024 | [Workforce identity: username-only, admin-issued credentials, no self-registration, no email, no MFA](0024-workforce-identity-username-only-admin-issued-credentials-no-self-registration-no-email-no-mfa.md) | partially superseded by 0026 — only its "no MFA" decision; the username-only, admin-issued, no-self-registration, no-email workforce model stands untouched |
 | 0025 | [Search users by id fragment via a narrow TEXT() DQL cast](0025-search-users-by-id-fragment-via-a-narrow-text-dql-cast.md) | accepted |
-| 0026 | [Optional TOTP MFA with authenticator app, superseding the no-MFA workforce floor](0026-optional-totp-mfa-with-authenticator-app-superseding-the-no-mfa-workforce-floor.md) | accepted |
+| 0026 | [Optional TOTP MFA with authenticator app, superseding the no-MFA workforce floor](0026-optional-totp-mfa-with-authenticator-app-superseding-the-no-mfa-workforce-floor.md) | accepted (recovery-code storage and what disabling the factor needs amended by ADR-0052) |
 | 0027 | [Free-text search over the audit log](0027-free-text-search-over-the-audit-log.md) | accepted |
 | 0028 | [Environment via .env.example, never a committed .env](0028-environment-via-env-example-never-committed-env.md) | accepted |
 | 0029 | [MFA verify-path and JWT keypair survive env-secret rotation](0029-mfa-verify-path-and-jwt-keypair-survive-env-secret-rotation.md) | accepted |
@@ -62,3 +62,10 @@ New decision? `make adr TITLE="..."`. See [../cookbook/add-adr.md](../cookbook/a
 | 0044 | [SPA security headers are set by Caddy, under a policy with no inline code](0044-spa-security-headers-are-set-by-caddy-under-a-policy-with-no-inline-code.md) | accepted |
 | 0045 | [Enforce agent rules with committed permissions and hooks, not prose](0045-enforce-agent-rules-with-committed-permissions-and-hooks-not-prose.md) | accepted |
 | 0046 | [Ink & Violet design and help texts behind an info icon](0046-ink-violet-design-and-help-texts-behind-an-info-icon.md) | accepted |
+| 0047 | [Admin actions are bounded by the actor's own privileges](0047-admin-actions-are-bounded-by-the-actor-s-own-privileges.md) | accepted |
+| 0048 | [Revocation takes effect on the next request through a per-user token marker](0048-revocation-takes-effect-on-the-next-request-through-a-per-user-token-marker.md) | accepted |
+| 0049 | [Concurrency guarantees: one winner per credential, and where they stop](0049-concurrency-guarantees-one-winner-per-credential-and-where-they-stop.md) | accepted |
+| 0050 | [Lockouts and rate limits count per account and source, with looser ceilings per account](0050-lockouts-and-rate-limits-count-per-account-and-source-with-looser-ceilings-per-account.md) | accepted (item 3, `login_ip`, amended by ADR-0051: it counts only failed sign-ins) |
+| 0051 | [The address limit on sign-in counts only failed attempts](0051-the-address-limit-on-sign-in-counts-only-failed-attempts.md) | accepted |
+| 0052 | [Recovery codes are keyed, destructive self-service re-authenticates, and the audit trail names who acted](0052-recovery-codes-are-keyed-destructive-self-service-re-authenticates-and-the-audit-trail-names-who-acted.md) | accepted |
+| 0053 | [Close the web and CI gaps: encoded admin paths, CSRF with credentials, ancestor ACL entries, pinned egress, entity history](0053-close-the-web-and-ci-gaps-encoded-admin-paths-csrf-with-credentials-ancestor-acl-entries-pinned-egress-entity-history.md) | accepted |

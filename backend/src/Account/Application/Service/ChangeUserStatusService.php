@@ -6,9 +6,10 @@ namespace App\Account\Application\Service;
 
 use App\Account\Domain\AccountException;
 use App\Account\Domain\User;
-use App\Account\Domain\UserRepository;
 use App\Account\Domain\UserStatus;
+use App\Acl\Application\AclFacade;
 use App\Audit\Application\AuditFacade;
+use App\Shared\Application\Atomically;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
@@ -21,12 +22,18 @@ use Symfony\Component\Uid\Uuid;
  *
  * Suspension revokes every session as well as blocking the next sign-in. Leaving them open
  * would mean a suspended user keeps working until their access token expires, which is up to
- * ten minutes of access somebody just decided to withdraw.
+ * ten minutes of access somebody just decided to withdraw. The access tokens are refused at the
+ * authenticator, both because the account can no longer sign in and because of the revocation
+ * marker (ADR-0048), so the end is immediate.
+ *
+ * Suspending the last active super administrator is refused: nobody could reinstate them, and
+ * the installer will not create a replacement once any account exists (ADR-0047).
  */
 final readonly class ChangeUserStatusService
 {
     public function __construct(
-        private UserRepository $users,
+        private LoadAdministeredUserService $loadUser,
+        private AclFacade $acl,
         private RevokeAllSessionsService $revokeSessions,
         private AuditFacade $audit,
         private EntityManagerInterface $em,
@@ -35,11 +42,14 @@ final readonly class ChangeUserStatusService
 
     public function __invoke(Uuid $userId, UserStatus $status, Uuid $changedBy): User
     {
-        $user = $this->users->findById($userId);
+        // One transaction: the last-super-administrator check holds a lock until it ends, so the
+        // check and the suspension it permits cannot interleave with another one (ADR-0049).
+        return Atomically::run($this->em, fn (): User => $this->change($userId, $status, $changedBy));
+    }
 
-        if (!$user instanceof User) {
-            throw AccountException::noSuchAccount();
-        }
+    private function change(Uuid $userId, UserStatus $status, Uuid $changedBy): User
+    {
+        $user = ($this->loadUser)($userId, $changedBy, 'user.update');
 
         if ($userId->equals($changedBy)) {
             throw AccountException::cannotChangeOwnStatus();
@@ -47,6 +57,10 @@ final readonly class ChangeUserStatusService
 
         if (UserStatus::Anonymised === $user->status()) {
             throw AccountException::accountIsAnonymised();
+        }
+
+        if (UserStatus::Suspended === $status) {
+            $this->acl->refuseDeactivatingLastSuperAdmin($userId);
         }
 
         match ($status) {
@@ -59,7 +73,7 @@ final readonly class ChangeUserStatusService
 
         $this->em->flush();
 
-        $revoked = UserStatus::Suspended === $status ? ($this->revokeSessions)($userId) : 0;
+        $revoked = UserStatus::Suspended === $status ? ($this->revokeSessions)($userId, $changedBy) : 0;
 
         $this->audit->record(SecurityEventType::AdminDataAccessed, $changedBy, [
             'action' => 'change_status',

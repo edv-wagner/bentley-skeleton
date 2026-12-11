@@ -11,7 +11,7 @@ import {
   ShieldOff,
   Trash2,
 } from 'lucide-vue-next'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { adminResetMfa, adminSetMfaRequired } from '@/api/auth'
@@ -29,8 +29,10 @@ import {
   type AdminUserDetail,
   type UserStatus,
 } from '@/api/admin/users'
+import { ApiError } from '@/api/problem'
 import InfoTip from '@/components/InfoTip.vue'
 import ConfirmDialog from '@/components/data/ConfirmDialog.vue'
+import EmptyState from '@/components/data/EmptyState.vue'
 import ErrorState from '@/components/data/ErrorState.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -53,7 +55,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useAsyncAction } from '@/composables/useAsyncAction'
+import { useAsyncAction, type ActionResult } from '@/composables/useAsyncAction'
 import { useCopyToClipboard } from '@/composables/useCopyToClipboard'
 import { usePermission } from '@/composables/usePermission'
 import { useAuthStore } from '@/stores/auth'
@@ -61,7 +63,7 @@ import { useAuthStore } from '@/stores/auth'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const { busy, run } = useAsyncAction()
+const { busy, run: runAction } = useAsyncAction()
 const { copy } = useCopyToClipboard()
 
 const canUpdate = usePermission('user.update')
@@ -75,18 +77,67 @@ const roles = ref<AdminRole[]>([])
 const loading = ref(true)
 const error = ref<unknown>(null)
 
-async function load(): Promise<void> {
-  loading.value = true
-  error.value = null
+/** The server answered about this account: gone or not visible (404), or refused outright (403). */
+const statusOf = (caught: unknown): number | null => (caught instanceof ApiError ? caught.status : null)
+
+/** Gone, or not visible to this caller: the API answers both the same way, on purpose. */
+const gone = computed(() => statusOf(error.value) === 404)
+
+/**
+ * Load the account.
+ *
+ * `quiet` is the reload after a refused action: no skeleton, and a failure only replaces the page
+ * when it says something about the account itself (it is gone, or no longer yours to see). A
+ * network hiccup during that reload must not blank a screen that was fine a moment ago.
+ */
+async function load(quiet = false): Promise<void> {
+  if (!quiet) {
+    loading.value = true
+    error.value = null
+  }
 
   try {
     user.value = await describeUser(id)
+    error.value = null
   } catch (caught) {
-    error.value = caught
+    const status = statusOf(caught)
+
+    if (status === 403) {
+      // Not a table that failed to load: this whole page is not this person's to open.
+      await router.replace({ name: 'admin-forbidden' })
+      return
+    }
+
+    if (!quiet || status === 404) {
+      user.value = null
+      error.value = caught
+    }
   } finally {
     loading.value = false
   }
 }
+
+/**
+ * Every write on this page goes through here.
+ *
+ * Whatever the server decided, the screen is reloaded afterwards when the write failed: a refused
+ * action (403, 404, 409) says the page was showing something that is no longer true, or that the
+ * change cannot happen, and in both cases the truthful screen is the one read back from the
+ * server. The reason itself is the toast `run` already raised.
+ */
+async function run<T>(action: () => Promise<T>, successMessage: string): Promise<ActionResult<T>> {
+  const result = await runAction(action, successMessage)
+
+  if (!result.ok) {
+    await load(true)
+  }
+
+  return result
+}
+
+/** The server refused this change, as opposed to failing to reach it: retrying will not help. */
+const refused = (result: ActionResult<unknown>): boolean =>
+  !result.ok && [403, 404, 409].includes(statusOf(result.error) ?? 0)
 
 onMounted(async () => {
   await load()
@@ -135,15 +186,22 @@ async function setStatus(status: UserStatus): Promise<void> {
   }
 }
 
-async function toggleRole(role: string, held: boolean): Promise<void> {
+async function toggleRole(role: string, held: boolean, event: Event): Promise<void> {
   const action = held
     ? async () => void (await revokeRole(id, role))
     : async () => void (await assignRole(id, role))
 
-  if ((await run(action, held ? `${role} wurde entzogen.` : `${role} wurde zugewiesen.`)).ok) {
+  const result = await run(action, held ? `${role} wurde entzogen.` : `${role} wurde zugewiesen.`)
+
+  if (result.ok) {
     // Reload rather than patching locally: the effective permission list is computed by the
     // resolver, and roles inherited through a group would not follow a local edit.
     await load()
+  } else if (event.target instanceof HTMLInputElement) {
+    // The browser already flipped the box. When the write failed the role is as it was, but the
+    // value the template binds did not change, so Vue sees nothing to patch and the box would
+    // keep lying until the next reload.
+    event.target.checked = held
   }
 }
 
@@ -171,18 +229,26 @@ async function toggleMfaRequired(): Promise<void> {
 }
 
 async function confirmResetMfa(): Promise<void> {
-  if ((await run(() => adminResetMfa(id), 'Zwei-Faktor wurde zurückgesetzt.')).ok) {
+  const result = await run(() => adminResetMfa(id), 'Zwei-Faktor wurde zurückgesetzt.')
+
+  if (result.ok) {
     mfaResetOpen.value = false
     await load()
+  } else if (refused(result)) {
+    mfaResetOpen.value = false
   }
 }
 
 const eraseOpen = ref(false)
 
 async function confirmErase(): Promise<void> {
-  if ((await run(() => eraseUser(id), 'Das Konto wurde gelöscht.')).ok) {
+  const result = await run(() => eraseUser(id), 'Das Konto wurde gelöscht.')
+
+  if (result.ok) {
     eraseOpen.value = false
     await router.push({ name: 'admin-users' })
+  } else if (refused(result)) {
+    eraseOpen.value = false
   }
 }
 
@@ -204,6 +270,9 @@ async function submitResetPassword(): Promise<void> {
     copied.value = false
     resetOpen.value = false
     await load()
+  } else if (refused(result)) {
+    // The reason is in the toast; leaving the dialog open would cover it.
+    resetOpen.value = false
   }
 }
 
@@ -232,11 +301,34 @@ const formatDateTime = (iso: string | null, empty = 'nie'): string =>
 
 <template>
   <div class="space-y-6">
-    <Button variant="ghost" size="sm" class="-ml-3 text-muted-foreground" @click="router.push({ name: 'admin-users' })">
+    <Button
+      v-if="!gone"
+      variant="ghost"
+      size="sm"
+      class="-ml-3 text-muted-foreground"
+      @click="router.push({ name: 'admin-users' })"
+    >
       <ArrowLeft /> Zurück zu den Benutzern
     </Button>
 
-    <ErrorState v-if="error" :error="error" @retry="load()" />
+    <!--
+      A 404 is an answer, not a failure: the account was deleted, or this caller may not see it
+      (the API says the same for both). Retrying would only ask again, so there is no retry here,
+      and no toast either, because nothing went wrong.
+    -->
+    <EmptyState v-if="gone" title="Diesen Benutzer gibt es nicht mehr.">
+      <div class="mt-2 flex items-center gap-1.5">
+        <Button variant="outline" @click="router.push({ name: 'admin-users' })">
+          <ArrowLeft /> Zurück zu den Benutzern
+        </Button>
+        <InfoTip>
+          Das Konto wurde gelöscht, oder es ist für Sie nicht sichtbar. Beides sieht für Sie
+          gleich aus.
+        </InfoTip>
+      </div>
+    </EmptyState>
+
+    <ErrorState v-else-if="error" :error="error" @retry="load()" />
 
     <div v-else-if="loading" class="space-y-4">
       <Skeleton class="h-9 w-72" />
@@ -399,7 +491,7 @@ const formatDateTime = (iso: string | null, empty = 'nie'): string =>
                 class="size-4 accent-primary"
                 :checked="user.access.roles.includes(role.name)"
                 :disabled="busy || isSelf() || !(user.access.roles.includes(role.name) ? canRevoke : canGrant)"
-                @change="toggleRole(role.name, user.access.roles.includes(role.name))"
+                @change="toggleRole(role.name, user.access.roles.includes(role.name), $event)"
               />
               <code class="font-mono text-xs">{{ role.name }}</code>
             </label>

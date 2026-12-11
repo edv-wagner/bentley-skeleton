@@ -6,6 +6,7 @@ namespace App\Acl\Infrastructure\Repository;
 
 use App\Acl\Domain\Role;
 use App\Acl\Domain\RoleRepository;
+use App\Acl\Domain\UserRole;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -64,6 +65,15 @@ final readonly class DoctrineRoleRepository implements RoleRepository
 
     public function remove(Role $role): void
     {
+        // The database removes the role's assignments with it. A copy this request loaded would
+        // stay managed and point at a role that is gone, and the next flush (the cache
+        // invalidation that follows a delete) would fail on it.
+        foreach ($this->em->getUnitOfWork()->getIdentityMap()[UserRole::class] ?? [] as $assignment) {
+            if ($assignment instanceof UserRole && $assignment->role() === $role) {
+                $this->em->detach($assignment);
+            }
+        }
+
         $this->em->remove($role);
     }
 }

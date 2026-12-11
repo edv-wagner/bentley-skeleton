@@ -41,7 +41,7 @@ final readonly class UpdateRoleController
         #[MapRequestPayload]
         UpdateRoleRequest $request,
     ): JsonResponse {
-        $result = ($this->updateRole)(Uuid::fromString($id), $request->description);
+        $result = ($this->updateRole)(Uuid::fromString($id), $request->description, $actor->id());
 
         return new JsonResponse(UpdateRoleResponse::from($result));
     }
