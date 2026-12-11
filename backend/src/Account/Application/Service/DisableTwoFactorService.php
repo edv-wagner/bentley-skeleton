@@ -10,6 +10,7 @@ use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
 use App\Audit\Application\AuditFacade;
 use App\Shared\Application\Atomically;
+use App\Shared\Domain\ReauthenticationPurpose;
 use App\Shared\Domain\SecurityEventType;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
@@ -42,30 +43,46 @@ final readonly class DisableTwoFactorService
 
     public function __invoke(Uuid $userId, string $password, ?string $code): void
     {
-        Atomically::run($this->em, function () use ($userId, $password, $code): void {
-            // Before anything is read or removed. An abandoned enrolment has no live factor to ask
-            // a code from, so for it the password alone is asked.
-            ($this->confirmIdentity)($userId, $password, $code);
+        // A refused confirmation is returned out of the transaction and thrown here: thrown
+        // inside, it would roll back the security event that records it (ADR-0054).
+        $refusal = Atomically::run($this->em, fn (): ?AccountException => $this->disable($userId, $password, $code));
 
-            $user = $this->users->lockById($userId);
+        if ($refusal instanceof AccountException) {
+            throw $refusal;
+        }
+    }
 
-            if (!$user instanceof User) {
-                throw AccountException::invalidToken();
-            }
+    private function disable(Uuid $userId, string $password, ?string $code): ?AccountException
+    {
+        // Before anything is read or removed, so a refusal has written nothing but its event.
+        // An abandoned enrolment has no live factor to ask a code from, so for it the password
+        // alone is asked.
+        $refusal = ($this->confirmIdentity)($userId, $password, $code, ReauthenticationPurpose::DisableMfa);
 
-            // Nothing to disable if neither a live nor a provisional secret exists. A provisional
-            // secret alone can be cancelled here, which clears an abandoned enrollment.
-            if (!$user->hasEnrolledTotp() && null === $user->totpSecretEncryptedProvisional()) {
-                throw AccountException::noEnrolledTotp();
-            }
+        if ($refusal instanceof AccountException) {
+            return $refusal;
+        }
 
-            $user->clearTotpSecret();
-            $this->recoveryCodes->deleteAllForUser($user->id());
-            $this->em->flush();
+        $user = $this->users->lockById($userId);
 
-            ($this->revokeAllSessions)($user->id(), endAccessTokens: false);
+        if (!$user instanceof User) {
+            throw AccountException::invalidToken();
+        }
 
-            $this->audit->record(SecurityEventType::MfaDisabled, $user->id());
-        });
+        // Nothing to disable if neither a live nor a provisional secret exists. A provisional
+        // secret alone can be cancelled here, which clears an abandoned enrollment.
+        if (!$user->hasEnrolledTotp() && null === $user->totpSecretEncryptedProvisional()) {
+            throw AccountException::noEnrolledTotp();
+        }
+
+        $user->clearTotpSecret();
+        $this->recoveryCodes->deleteAllForUser($user->id());
+        $this->em->flush();
+
+        ($this->revokeAllSessions)($user->id(), endAccessTokens: false);
+
+        $this->audit->record(SecurityEventType::MfaDisabled, $user->id());
+
+        return null;
     }
 }

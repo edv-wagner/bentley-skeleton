@@ -26,6 +26,17 @@ enum SecurityEventType: string
     case LogoutSucceeded = 'logout_succeeded';
     case AllSessionsRevoked = 'all_sessions_revoked';
 
+    /** An administrator lifted the account-wide lock and every per-source lock of an account (ADR-0054). */
+    case SignInLocksCleared = 'sign_in_locks_cleared';
+
+    /**
+     * A signed-in user was asked for their password (and code) again before something that cannot
+     * be undone, and gave the wrong one (ADR-0052, ADR-0054). The payload says what for, and which
+     * of the two was wrong; never the value. A wrong code after the right password is the one
+     * to read twice: whoever sent it already had the password.
+     */
+    case ReauthenticationFailed = 'reauthentication_failed';
+
     // --- tokens
     case RefreshTokenRotated = 'refresh_token_rotated';
 

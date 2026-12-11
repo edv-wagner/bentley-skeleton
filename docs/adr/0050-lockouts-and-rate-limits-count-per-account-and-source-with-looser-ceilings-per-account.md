@@ -1,6 +1,6 @@
 # 0050. Lockouts and rate limits count per account and source, with looser ceilings per account
 
-- **Status:** accepted (item 3, `login_ip`, amended by ADR-0051: it counts only failed sign-ins)
+- **Status:** accepted (item 3, `login_ip`, amended by ADR-0051: it counts only failed sign-ins; the missing retention and the administrator's view of source locks are done in ADR-0054)
 - **Date:** 2026-12-10
 - **Deciders:** Sebastian Wagner
 

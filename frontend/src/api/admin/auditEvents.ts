@@ -40,6 +40,8 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   account_locked: 'Konto gesperrt',
   logout_succeeded: 'Abmeldung',
   all_sessions_revoked: 'Alle Sitzungen beendet',
+  sign_in_locks_cleared: 'Anmeldesperren aufgehoben',
+  reauthentication_failed: 'Erneute Bestätigung fehlgeschlagen',
   refresh_token_rotated: 'Refresh-Token erneuert',
   refresh_token_reuse: 'Refresh-Token wiederverwendet',
   user_created: 'Benutzer angelegt',

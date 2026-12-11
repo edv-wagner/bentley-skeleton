@@ -16,8 +16,9 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  * POST /api/v1/auth/refresh.
  *
  * Public because the access token has, by definition, expired by the time this is called —
- * the refresh cookie is the credential. CSRF double-submit applies, and reuse detection is
- * what makes a stolen refresh token detectable (ADR-0002).
+ * the refresh cookie is the credential. CSRF double-submit applies, and the CSRF cookie must also be
+ * the one this refresh token's family issued (ADR-0054). Reuse detection is what makes a stolen
+ * refresh token detectable (ADR-0002).
  */
 #[Route('/api/v1/auth/refresh', name: 'auth_refresh', methods: ['POST'])]
 #[IsGranted('PUBLIC_ACCESS')]
@@ -34,8 +35,11 @@ final readonly class RefreshController
     {
         $presented = $request->cookies->get($this->cookies->refreshName());
 
+        $csrf = $request->cookies->get($this->cookies->csrfName());
+
         $session = ($this->refresh)(
             \is_string($presented) ? $presented : '',
+            \is_string($csrf) ? $csrf : '',
             $request->getClientIp(),
             $request->headers->get('User-Agent'),
         );

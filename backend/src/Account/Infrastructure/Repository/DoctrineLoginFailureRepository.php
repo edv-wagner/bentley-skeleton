@@ -6,6 +6,7 @@ namespace App\Account\Infrastructure\Repository;
 
 use App\Account\Domain\LoginFailureRepository;
 use App\Account\Domain\SignInSource;
+use App\Account\Domain\SourceLock;
 use DateTimeImmutable;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
@@ -66,6 +67,43 @@ final readonly class DoctrineLoginFailureRepository implements LoginFailureRepos
         $this->em->getConnection()->executeStatement(
             'DELETE FROM login_failure WHERE user_id = :user AND source = :source',
             ['user' => $userId->toRfc4122(), 'source' => $source->key()],
+        );
+    }
+
+    public function activeLocksOf(Uuid $userId, DateTimeImmutable $now, int $limit): array
+    {
+        $connection = $this->em->getConnection();
+        $rows = $connection->fetchAllAssociative(
+            'SELECT source, failed_count, locked_until FROM login_failure'
+            .' WHERE user_id = :user AND locked_until > :now ORDER BY locked_until DESC, source LIMIT '.max(1, $limit),
+            ['user' => $userId->toRfc4122(), 'now' => $now],
+            ['now' => Types::DATETIME_IMMUTABLE],
+        );
+
+        $locks = [];
+        foreach ($rows as $row) {
+            $until = $connection->convertToPHPValue($row['locked_until'], Types::DATETIME_IMMUTABLE);
+            \assert(\is_string($row['source']) && \is_int($row['failed_count']) && $until instanceof DateTimeImmutable);
+            $locks[] = SourceLock::of($row['source'], $row['failed_count'], $until);
+        }
+
+        return $locks;
+    }
+
+    public function clearAllOf(Uuid $userId): int
+    {
+        return (int) $this->em->getConnection()->executeStatement(
+            'DELETE FROM login_failure WHERE user_id = :user',
+            ['user' => $userId->toRfc4122()],
+        );
+    }
+
+    public function deleteQuietSince(DateTimeImmutable $cutoff, DateTimeImmutable $now): int
+    {
+        return (int) $this->em->getConnection()->executeStatement(
+            'DELETE FROM login_failure WHERE updated_at < :cutoff AND (locked_until IS NULL OR locked_until <= :now)',
+            ['cutoff' => $cutoff, 'now' => $now],
+            ['cutoff' => Types::DATETIME_IMMUTABLE, 'now' => Types::DATETIME_IMMUTABLE],
         );
     }
 }

@@ -34,18 +34,19 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useAsyncAction } from '@/composables/useAsyncAction'
+import { lostTheTarget, useListAction, wasRefused } from '@/composables/useListAction'
 import { usePaginatedResource } from '@/composables/usePaginatedResource'
 import { usePermission } from '@/composables/usePermission'
-
-const { busy, run } = useAsyncAction()
 
 const canCreate = usePermission('role.create')
 const canUpdate = usePermission('role.update')
 const canDelete = usePermission('role.delete')
 const canGrant = usePermission('permission.grant')
 
-const { items, loading, error, load } = usePaginatedResource<AdminRole>(() => listRoles())
+const { items, loading, error, load, reload } = usePaginatedResource<AdminRole>(() => listRoles())
+
+// A failed write reads the list again, quietly (see useListAction).
+const { busy, run } = useListAction(reload)
 const permissions = ref<AdminPermission[]>([])
 
 onMounted(async () => {
@@ -102,9 +103,17 @@ async function submitEdit(): Promise<void> {
   const role = editing.value
   if (!role) return
 
-  if ((await run(() => updateRole(role.id, editDescription.value.trim() || null), 'Die Beschreibung wurde gespeichert.')).ok) {
+  const saved = await run(
+    () => updateRole(role.id, editDescription.value.trim() || null),
+    'Die Beschreibung wurde gespeichert.',
+  )
+
+  if (saved.ok) {
     editing.value = null
     await load()
+  } else if (lostTheTarget(saved)) {
+    // Gone or no longer yours: the reason is in the toast.
+    editing.value = null
   }
 }
 
@@ -126,9 +135,14 @@ async function submitGrant(): Promise<void> {
   const role = granting.value
   if (!role) return
 
-  if ((await run(() => setRolePermissions(role.id, selected.value), `${role.name} wurde aktualisiert.`)).ok) {
+  const saved = await run(() => setRolePermissions(role.id, selected.value), `${role.name} wurde aktualisiert.`)
+
+  if (saved.ok) {
     granting.value = null
     await load()
+  } else if (wasRefused(saved)) {
+    // The draft was made against a role that is not what it was: reopening reads it afresh.
+    granting.value = null
   }
 }
 
@@ -138,9 +152,13 @@ async function confirmDelete(): Promise<void> {
   const role = deleting.value
   if (!role) return
 
-  if ((await run(() => deleteRole(role.id), `${role.name} wurde gelöscht.`)).ok) {
+  const result = await run(() => deleteRole(role.id), `${role.name} wurde gelöscht.`)
+
+  if (result.ok) {
     deleting.value = null
     await load()
+  } else if (wasRefused(result)) {
+    deleting.value = null
   }
 }
 

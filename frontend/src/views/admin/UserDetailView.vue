@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Copy,
   KeyRound,
+  LockOpen,
   LogOut,
   Pencil,
   RotateCcw,
@@ -19,6 +20,7 @@ import { listRoles, type AdminRole } from '@/api/admin/roles'
 import {
   assignRole,
   changeUserStatus,
+  clearSignInLocks,
   describeUser,
   eraseUser,
   resetUserPassword,
@@ -205,6 +207,27 @@ async function toggleRole(role: string, held: boolean, event: Event): Promise<vo
   }
 }
 
+/**
+ * Whether there is anything to lift: a lock that has not run out (account-wide or on a source), or
+ * failures that are still counted towards one.
+ */
+const hasLocks = computed<boolean>(() => {
+  const security = user.value?.security
+  if (!security) return false
+
+  const lockedUntil = security.lockedUntil === null ? 0 : new Date(security.lockedUntil).getTime()
+
+  return lockedUntil > Date.now() || security.sourceLocks.length > 0 || security.failedLoginCount > 0
+})
+
+async function liftLocks(): Promise<void> {
+  const result = await run(() => clearSignInLocks(id), 'Die Anmeldesperren dieses Kontos wurden aufgehoben.')
+
+  if (result.ok) {
+    await load()
+  }
+}
+
 async function endSessions(): Promise<void> {
   const result = await run(() => revokeUserSessions(id), 'Dieser Benutzer wurde überall abgemeldet.')
 
@@ -367,6 +390,9 @@ const formatDateTime = (iso: string | null, empty = 'nie'): string =>
               <template v-if="canUpdate">
                 <DropdownMenuItem @select="startEdit"><Pencil /> Benutzername ändern</DropdownMenuItem>
                 <DropdownMenuItem @select="endSessions"><LogOut /> Überall abmelden</DropdownMenuItem>
+                <DropdownMenuItem :disabled="!hasLocks" @select="liftLocks">
+                  <LockOpen /> Anmeldesperren aufheben
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem @select="toggleMfaRequired">
                   <component :is="user.security.mfaRequired ? ShieldOff : ShieldCheck" />
@@ -433,6 +459,24 @@ const formatDateTime = (iso: string | null, empty = 'nie'): string =>
               <dd>{{ user.security.failedLoginCount }}</dd>
               <dt class="text-muted-foreground">Gesperrt bis</dt>
               <dd>{{ formatDateTime(user.security.lockedUntil, 'nicht gesperrt') }}</dd>
+              <dt class="flex items-center gap-1 text-muted-foreground">
+                Sperren pro Adresse
+                <InfoTip class="-my-1">
+                  Wer sich mehrfach falsch anmeldet, sperrt nur die eigene Adresse aus, nicht das
+                  Konto. Angezeigt wird der Anfang einer Kennung, nicht die Adresse selbst. Mit
+                  „Anmeldesperren aufheben“ gelten alle Sperren und Fehlversuche dieses Kontos als
+                  erledigt.
+                </InfoTip>
+              </dt>
+              <dd data-testid="source-locks">
+                <span v-if="user.security.sourceLocks.length === 0">keine</span>
+                <ul v-else class="space-y-1">
+                  <li v-for="lock in user.security.sourceLocks" :key="lock.source">
+                    <code class="font-mono text-xs">{{ lock.source }}</code>,
+                    {{ lock.failedCount }} Fehlversuche, bis {{ formatDateTime(lock.lockedUntil) }}
+                  </li>
+                </ul>
+              </dd>
               <dt class="text-muted-foreground">Zwei-Faktor</dt>
               <dd>
                 {{ user.security.mfaEnrolled ? 'eingerichtet' : 'nicht eingerichtet' }}{{

@@ -49,6 +49,7 @@ final class AdminActionsAreBoundedByTheActorTest extends ApiTestCase
         yield 'require mfa' => ['PUT', '/mfa/required', ['required' => true], PermissionCatalog::USER_UPDATE, 200];
         yield 'change status' => ['PATCH', '/status', ['status' => 'suspended'], PermissionCatalog::USER_UPDATE, 200];
         yield 'rename' => ['PATCH', '', ['username' => 'renamed.account'], PermissionCatalog::USER_UPDATE, 200];
+        yield 'clear sign-in locks' => ['DELETE', '/sign-in-locks', [], PermissionCatalog::USER_UPDATE, 204];
         yield 'revoke sessions' => ['POST', '/sessions/revoke', [], PermissionCatalog::USER_UPDATE, 200];
         yield 'erase' => ['DELETE', '', [], PermissionCatalog::USER_DELETE, 200];
     }

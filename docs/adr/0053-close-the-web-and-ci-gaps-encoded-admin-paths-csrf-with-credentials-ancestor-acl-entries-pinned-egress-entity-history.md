@@ -1,6 +1,6 @@
 # 0053. Close the web and CI gaps: encoded admin paths, CSRF with credentials, ancestor ACL entries, pinned egress, entity history
 
-- **Status:** accepted
+- **Status:** accepted (the CSRF binding to the refresh family and the list views' reload are done in ADR-0054)
 - **Date:** 2026-12-10
 - **Deciders:** Sebastian Wagner
 

@@ -32,4 +32,27 @@ interface LoginFailureRepository
 
     /** The source proved the password: its count and lock go. */
     public function clear(Uuid $userId, SignInSource $source): void;
+
+    /**
+     * The sources that are locked out of this account at `$now`, the longest lock first.
+     *
+     * @return list<SourceLock>
+     */
+    public function activeLocksOf(Uuid $userId, DateTimeImmutable $now, int $limit): array;
+
+    /**
+     * Forget every source's count and lock for this account.
+     *
+     * @return int how many sources had a row
+     */
+    public function clearAllOf(Uuid $userId): int;
+
+    /**
+     * Remove the counts that nobody has added to since `$cutoff` and that are not locked at `$now`.
+     *
+     * The retention job's one statement. A row that is still locked stays, whatever its age.
+     *
+     * @return int how many rows were removed
+     */
+    public function deleteQuietSince(DateTimeImmutable $cutoff, DateTimeImmutable $now): int;
 }

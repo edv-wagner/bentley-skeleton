@@ -79,6 +79,20 @@ final class RefreshTokenTest extends TestCase
         self::assertFalse($token->isUsableAt($this->now()));
     }
 
+    public function testATokenBoundToACsrfHashAcceptsOnlyThatHash(): void
+    {
+        $token = $this->token(csrfHash: hash('sha256', 'issued'));
+
+        self::assertTrue($token->acceptsCsrfHash(hash('sha256', 'issued')));
+        self::assertFalse($token->acceptsCsrfHash(hash('sha256', 'planted')));
+        self::assertFalse($token->acceptsCsrfHash(hash('sha256', '')));
+    }
+
+    public function testATokenFromBeforeTheBindingAcceptsAnyHash(): void
+    {
+        self::assertTrue($this->token()->acceptsCsrfHash(hash('sha256', 'anything')));
+    }
+
     public function testAnOverlongUserAgentIsTruncatedRatherThanRejected(): void
     {
         $token = $this->token(userAgent: str_repeat('a', 400));
@@ -91,6 +105,7 @@ final class RefreshTokenTest extends TestCase
         ?Uuid $parentId = null,
         ?DateTimeImmutable $expiresAt = null,
         ?string $userAgent = null,
+        ?string $csrfHash = null,
     ): RefreshToken {
         return new RefreshToken(
             tokenHash: hash('sha256', bin2hex(random_bytes(8))),
@@ -101,6 +116,7 @@ final class RefreshTokenTest extends TestCase
             parentId: $parentId,
             ipAddress: '203.0.113.1',
             userAgent: $userAgent,
+            csrfHash: $csrfHash,
         );
     }
 

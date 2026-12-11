@@ -35,15 +35,14 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useAsyncAction } from '@/composables/useAsyncAction'
 import { useCopyToClipboard } from '@/composables/useCopyToClipboard'
+import { useListAction, wasRefused } from '@/composables/useListAction'
 import { usePermission } from '@/composables/usePermission'
 import { usePaginatedResource } from '@/composables/usePaginatedResource'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
-const { busy, run } = useAsyncAction()
 const { copy } = useCopyToClipboard()
 
 // Display only (INV-16). Every one of these endpoints re-checks server-side.
@@ -53,7 +52,7 @@ const canDelete = usePermission('user.delete')
 
 const filters = ref<Record<string, string | undefined>>({ q: '', status: undefined })
 
-const { items, page, perPage, total, loading, error, load } = usePaginatedResource<AdminUser>(
+const { items, page, perPage, total, loading, error, load, reload } = usePaginatedResource<AdminUser>(
   ({ page, perPage }) =>
     listUsers({
       page,
@@ -63,6 +62,9 @@ const { items, page, perPage, total, loading, error, load } = usePaginatedResour
     }),
   filters,
 )
+
+// A failed write reads the list again, quietly (see useListAction).
+const { busy, run } = useListAction(reload)
 
 onMounted(() => void load())
 
@@ -113,9 +115,14 @@ async function confirmErase(): Promise<void> {
   const target = eraseTarget.value
   if (!target) return
 
-  if ((await run(() => eraseUser(target.id), `${target.username} wurde gelöscht.`)).ok) {
+  const result = await run(() => eraseUser(target.id), `${target.username} wurde gelöscht.`)
+
+  if (result.ok) {
     eraseTarget.value = null
     await load()
+  } else if (wasRefused(result)) {
+    // The reason is in the toast; leaving the confirmation open would cover it.
+    eraseTarget.value = null
   }
 }
 

@@ -90,6 +90,14 @@ final readonly class DoctrineUserRepository implements UserRepository
         );
     }
 
+    public function clearLock(Uuid $id): void
+    {
+        $this->em->getConnection()->executeStatement(
+            'UPDATE "user" SET locked_until = NULL, failed_login_count = 0, failure_window_count = 0, failure_window_started_at = NULL WHERE id = :id',
+            ['id' => $id->toRfc4122()],
+        );
+    }
+
     public function advanceTotpTimestep(Uuid $id, int $step): bool
     {
         $affected = $this->em->getConnection()->executeStatement(

@@ -177,6 +177,7 @@ final class AuthenticationFlowTest extends ApiTestCase
         self::assertResponseStatusCodeSame(204);
 
         $rotated = $this->currentRefreshToken();
+        $rotatedCsrf = $this->currentCsrfToken();
         self::assertNotSame($original, $rotated, 'The refresh token must rotate on every use.');
 
         // Replay the original. This is the theft signal: whoever refreshes second presents a
@@ -187,7 +188,7 @@ final class AuthenticationFlowTest extends ApiTestCase
         // And the successor must be dead too. We cannot tell the thief from the victim, so
         // the entire family is revoked — logging both out, which is recoverable, rather than
         // leaving a live stolen token in circulation, which is not.
-        $this->refreshWith($rotated, $csrf);
+        $this->refreshWith($rotated, $rotatedCsrf);
         self::assertResponseStatusCodeSame(
             401,
             'Reuse must revoke the whole family, not only the token that was replayed.',

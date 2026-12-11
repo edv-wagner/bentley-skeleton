@@ -8,7 +8,6 @@ use App\Account\Application\AccessTokenIssuer;
 use App\Account\Application\IssuedSession;
 use App\Account\Domain\AccountException;
 use App\Acl\Application\AclFacade;
-use App\Shared\Domain\SecretGenerator;
 
 /**
  * @responsibility Exchanges a valid refresh token for a fresh session.
@@ -19,18 +18,20 @@ final readonly class RefreshSessionService
         private RotateRefreshTokenService $rotate,
         private AccessTokenIssuer $accessTokens,
         private AclFacade $acl,
-        private SecretGenerator $secrets,
         private int $refreshTtlSeconds = 2_592_000,
     ) {
     }
 
-    public function __invoke(string $presentedToken, ?string $ipAddress, ?string $userAgent): IssuedSession
+    /**
+     * @param string $presentedCsrf the value of the CSRF cookie; the token's family must have issued it (ADR-0054)
+     */
+    public function __invoke(string $presentedToken, string $presentedCsrf, ?string $ipAddress, ?string $userAgent): IssuedSession
     {
         if ('' === $presentedToken) {
             throw AccountException::invalidToken();
         }
 
-        $rotated = ($this->rotate)($presentedToken, $ipAddress, $userAgent);
+        $rotated = ($this->rotate)($presentedToken, $presentedCsrf, $ipAddress, $userAgent);
         $user = $rotated['token']->user();
 
         // An account that may not sign in was refused by the rotation, before it consumed anything.
@@ -51,7 +52,7 @@ final readonly class RefreshSessionService
             accessTtlSeconds: $this->accessTokens->ttlSeconds(),
             refreshToken: $rotated['plaintext'],
             refreshTtlSeconds: $this->refreshTtlSeconds,
-            csrfToken: $this->secrets->generate(16),
+            csrfToken: $rotated['csrfToken'],
         );
     }
 }

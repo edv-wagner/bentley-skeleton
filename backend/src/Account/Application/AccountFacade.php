@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace App\Account\Application;
 
 use App\Account\Application\Service\ConfirmIdentityService;
+use App\Account\Application\Service\PurgeExpiredLoginFailuresService;
 use App\Account\Application\Service\RevokeAllSessionsService;
-use App\Account\Domain\AccountException;
 use App\Account\Domain\RefreshTokenRepository;
 use App\Account\Domain\User;
 use App\Account\Domain\UserRepository;
+use App\Shared\Domain\DomainProblem;
+use App\Shared\Domain\ReauthenticationPurpose;
 use DateTimeImmutable;
+use NoDiscard;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -28,6 +31,7 @@ final readonly class AccountFacade
         private RefreshTokenRepository $refreshTokens,
         private RevokeAllSessionsService $revokeAllSessions,
         private ConfirmIdentityService $confirmIdentity,
+        private PurgeExpiredLoginFailuresService $purgeLoginFailures,
     ) {
     }
 
@@ -72,11 +76,15 @@ final readonly class AccountFacade
      * Their current password and, when a second factor is enrolled, a fresh code from it. Called
      * by GDPR self-erasure, which is Audit's to carry out and Account's to authenticate.
      *
-     * @throws AccountException when either is missing or wrong
+     * A refusal is returned and not thrown, because it is recorded and the record has to survive
+     * the caller's transaction: return it out of that transaction and throw it after (ADR-0054).
+     *
+     * @return DomainProblem|null why the password or the code is not accepted, or null when both are
      */
-    public function confirmIdentity(Uuid $userId, string $password, ?string $code): void
+    #[NoDiscard('A refusal is returned so that its event is committed: return it out of your transaction and throw it after.')]
+    public function confirmIdentity(Uuid $userId, string $password, ?string $code, ReauthenticationPurpose $purpose): ?DomainProblem
     {
-        ($this->confirmIdentity)($userId, $password, $code);
+        return ($this->confirmIdentity)($userId, $password, $code, $purpose);
     }
 
     public function exists(Uuid $userId): bool
@@ -112,5 +120,18 @@ final readonly class AccountFacade
         return [
             'refreshTokens' => $this->refreshTokens->deleteExpired($before),
         ];
+    }
+
+    /**
+     * Delete the per-source failed sign-in counts that have gone quiet for the retention period.
+     *
+     * The same data-minimisation job as the tokens above (a row is a digest of an address next to
+     * an account), run by the same schedule (ADR-0054).
+     *
+     * @return int how many counts were removed
+     */
+    public function purgeExpiredLoginFailures(): int
+    {
+        return ($this->purgeLoginFailures)();
     }
 }

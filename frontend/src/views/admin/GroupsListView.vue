@@ -37,19 +37,21 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useAsyncAction } from '@/composables/useAsyncAction'
+import { lostTheTarget, useListAction, wasRefused } from '@/composables/useListAction'
 import { useToast } from '@/composables/useToast'
 import { usePaginatedResource } from '@/composables/usePaginatedResource'
 import { usePermission } from '@/composables/usePermission'
 
-const { busy, run } = useAsyncAction()
 const toast = useToast()
 
 const canCreate = usePermission('group.create')
 const canUpdate = usePermission('group.update')
 const canDelete = usePermission('group.delete')
 
-const { items, loading, error, load } = usePaginatedResource<AdminGroup>(() => listGroups())
+const { items, loading, error, load, reload } = usePaginatedResource<AdminGroup>(() => listGroups())
+
+// A failed write reads the list again, quietly (see useListAction).
+const { busy, run } = useListAction(reload)
 
 /** The role picker degrades to empty rather than failing the page when the caller lacks the read. */
 const roles = ref<AdminRole[]>([])
@@ -109,6 +111,9 @@ async function submitEdit(): Promise<void> {
   if (saved.ok) {
     editing.value = null
     await load()
+  } else if (lostTheTarget(saved)) {
+    // Gone or no longer yours: the reason is in the toast. A taken name stays open to be fixed.
+    editing.value = null
   }
 }
 
@@ -130,16 +135,17 @@ async function submitRoles(): Promise<void> {
   const group = editingRoles.value
   if (!group) return
 
-  if (
-    (
-      await run(
-        () => setGroupRoles(group.id, selectedRoles.value),
-        `${group.name} wurde aktualisiert.`,
-      )
-    ).ok
-  ) {
+  const saved = await run(
+    () => setGroupRoles(group.id, selectedRoles.value),
+    `${group.name} wurde aktualisiert.`,
+  )
+
+  if (saved.ok) {
     editingRoles.value = null
     await load()
+  } else if (wasRefused(saved)) {
+    // The draft was made against a group that is not what it was: reopening reads it afresh.
+    editingRoles.value = null
   }
 }
 
@@ -286,6 +292,8 @@ async function submitMembers(): Promise<void> {
   if (saved.ok) {
     editingMembers.value = null
     await load()
+  } else if (wasRefused(saved)) {
+    editingMembers.value = null
   }
 }
 
@@ -295,9 +303,13 @@ async function confirmDelete(): Promise<void> {
   const group = deleting.value
   if (!group) return
 
-  if ((await run(() => deleteGroup(group.id), `${group.name} wurde gelöscht.`)).ok) {
+  const result = await run(() => deleteGroup(group.id), `${group.name} wurde gelöscht.`)
+
+  if (result.ok) {
     deleting.value = null
     await load()
+  } else if (wasRefused(result)) {
+    deleting.value = null
   }
 }
 </script>
